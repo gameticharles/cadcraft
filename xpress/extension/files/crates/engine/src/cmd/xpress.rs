@@ -13,6 +13,7 @@ mod attrs;
 mod cogo;
 mod contours;
 mod crs;
+mod f2f;
 mod gis;
 mod gisfmt;
 mod out;
@@ -84,6 +85,10 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{at: [e, n, z?]} (the panel's Pick buttons run it on the canvas)")
             .noundo()
             .interactive(|_| Ok(Box::new(cogo::PickM))),
+        CommandSpec::new("fieldtofinish", "Field to Finish...", f2f::run)
+            .menu(&["Survey", "Points", "Field to Finish..."])
+            .alias(&["f2f", "xf2f"])
+            .params(f2f::PARAMS),
         CommandSpec::new("crs", "Coordinate System...", crs::run_crs)
             .menu(&["Survey", "GIS", "Coordinate System..."])
             .alias(&["xcrs"])
@@ -145,7 +150,7 @@ pub const NO_FILES: &[&str] = &[
 ];
 
 /// Ids of the tools' commands that read or write files, each path held to the automation roots where it is touched.
-pub const FILES: &[&str] = &["gisimport", "gisexport"];
+pub const FILES: &[&str] = &["gisimport", "gisexport", "fieldtofinish"];
 
 #[cfg(test)]
 mod tests {

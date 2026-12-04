@@ -55,6 +55,9 @@ const TYPED: &[(&str, Tool)] = &[
     ("xquery", Tool::Attributes),
     ("attributes.label", Tool::Attributes),
     ("xlabel", Tool::Attributes),
+    ("fieldtofinish", Tool::F2f),
+    ("f2f", Tool::F2f),
+    ("xf2f", Tool::F2f),
 ];
 
 /// Survey ▸ Xpress Survey Panel, the toolbar icon, and the tools typed on the command line open the panel.
@@ -98,11 +101,13 @@ enum Tool {
     Import,
     Export,
     Attributes,
+    F2f,
 }
 
 impl Tool {
     const TERRAIN: [Tool; 6] = [Tool::Contours, Tool::Spots, Tool::Grid, Tool::Volumes, Tool::Profile, Tool::Sections];
     const COGO: [Tool; 4] = [Tool::Inverse, Tool::Sideshot, Tool::Intersect, Tool::Traverse];
+    const POINTS: [Tool; 1] = [Tool::F2f];
     const GIS: [Tool; 4] = [Tool::Crs, Tool::Import, Tool::Export, Tool::Attributes];
     fn label(self) -> &'static str {
         match self {
@@ -120,6 +125,7 @@ impl Tool {
             Tool::Import => crate::tl!("Import"),
             Tool::Export => crate::tl!("Export"),
             Tool::Attributes => crate::tl!("Attributes"),
+            Tool::F2f => crate::tl!("Field to Finish"),
         }
     }
 }
@@ -189,6 +195,7 @@ struct State {
     with_design: bool,
     cogo: Cogo,
     gis: Gis,
+    f2f: F2f,
     /// What the last run said.
     said: Option<(bool, String)>,
 }
@@ -231,6 +238,7 @@ impl Default for State {
             with_design: false,
             cogo: Cogo::default(),
             gis: Gis::default(),
+            f2f: F2f::default(),
             said: None,
         }
     }
@@ -250,7 +258,7 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     ui.add_space(6.0);
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| {
-        for (group, tools) in [(crate::tl!("Terrain"), &Tool::TERRAIN[..]), (crate::tl!("COGO"), &Tool::COGO[..]), (crate::tl!("GIS"), &Tool::GIS[..])] {
+        for (group, tools) in [(crate::tl!("Terrain"), &Tool::TERRAIN[..]), (crate::tl!("COGO"), &Tool::COGO[..]), (crate::tl!("Points"), &Tool::POINTS[..]), (crate::tl!("GIS"), &Tool::GIS[..])] {
             ui.label(RichText::new(group).strong());
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
@@ -279,6 +287,7 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
             Tool::Import => import_tool(app, ui, &mut st, &t),
             Tool::Export => export_tool(app, ui, &mut st, &t),
             Tool::Attributes => attributes_tool(app, ui, &mut st, &t),
+            Tool::F2f => f2f_tool(app, ui, &mut st, &t),
         }
         if let Some((ok, said)) = &st.said {
             ui.add_space(4.0);
@@ -1724,5 +1733,131 @@ mod tests {
         assert_eq!(next_name("P7"), "P8");
         assert_eq!(next_name("SGA 12"), "SGA 13");
         assert_eq!(next_name(""), "");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------- field to finish
+
+#[derive(Clone, Debug)]
+struct F2f {
+    scale: f64,
+    name: bool,
+    height: bool,
+    code: bool,
+    swap_xy: bool,
+    pasted: String,
+}
+
+impl Default for F2f {
+    fn default() -> Self {
+        Self { scale: 500.0, name: true, height: true, code: false, swap_xy: false, pasted: String::new() }
+    }
+}
+
+/// Pasted shots, one a line: name, E, N, Z, code (commas, tabs or spaces; the code is the rest of the line).
+fn pasted_points(text: &str) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).enumerate() {
+        let parts: Vec<&str> = if line.contains(',') {
+            line.splitn(5, ',').map(str::trim).collect()
+        } else if line.contains('\t') {
+            line.splitn(5, '\t').map(str::trim).collect()
+        } else {
+            let mut words = line.split_whitespace();
+            let head: Vec<&str> = words.by_ref().take(4).collect();
+            let rest = line.splitn(5, char::is_whitespace).nth(4).map(str::trim).unwrap_or("");
+            head.into_iter().chain(std::iter::once(rest)).collect()
+        };
+        let num = |j: usize| parts.get(j).and_then(|v| v.trim().parse::<f64>().ok());
+        let (Some(e), Some(n)) = (num(1), num(2)) else {
+            if i == 0 {
+                continue; // a header
+            }
+            return Err(crate::tf!("Line {n}: give name, E, N, Z, code", n = (i + 1).to_string()));
+        };
+        out.push(json!([parts[0], e, n, num(3), parts.get(4).copied().unwrap_or("")]));
+    }
+    Ok(out)
+}
+
+fn f2f_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut f = std::mem::take(&mut st.f2f);
+    note(
+        ui,
+        t,
+        crate::tl!("Shots with field codes become points on their layers, with symbols, labels and lines, as Xpress Survey draws them. A number after a code is its line (KR1, KR2). After the code: B begins a line, E ends it, C closes it, RECT squares a building from three corners, JOG a b steps at right angles (negative turns left), JPN p joins to shot p, and PC … PT is an arc. Separate two codes on one shot with /."),
+    );
+    egui::Grid::new("xpress-f2f").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+        grid_row(ui, crate::tl!("Plan scale"), |ui| {
+            ui.horizontal(|ui| {
+                ui.label("1 :");
+                ui.add(egui::DragValue::new(&mut f.scale).range(10.0..=100_000.0).speed(10.0));
+            });
+        });
+        grid_row(ui, crate::tl!("Labels"), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut f.name, crate::tl!("Name"));
+                ui.checkbox(&mut f.height, crate::tl!("Height"));
+                ui.checkbox(&mut f.code, crate::tl!("Code"));
+            });
+        });
+        grid_row(ui, crate::tl!("File is P, N, E"), |ui| {
+            ui.checkbox(&mut f.swap_xy, "");
+        });
+    });
+    let opts = json!({
+        "scale": f.scale,
+        "labels": { "name": f.name, "height": f.height, "code": f.code },
+        "swapXY": f.swap_xy,
+    });
+    let said = |v: &Value| crate::tf!("{p} points, {l} lines, {s} symbols", p = v["points"].to_string(), l = v["lines"].to_string(), s = v["symbols"].to_string());
+    ui.add_space(6.0);
+    if ui.add_enabled(has_doc(app), egui::Button::new(RichText::new(crate::tl!("Choose a points file…")).strong())).clicked() {
+        let o = opts.clone();
+        let asked = app.pick_then_open(crate::Pick::Open, move |app, path| {
+            let mut q = o;
+            q["path"] = json!(path);
+            let r = app.run("fieldtofinish", q);
+            if r.is_ok() {
+                app.canvas.zoom_pending = true;
+            }
+            r
+        });
+        match asked {
+            Some(Ok(v)) if !v.is_null() => st.said = Some((true, said(&v))),
+            Some(Err(e)) => st.said = Some((false, e)),
+            Some(Ok(_)) => {}
+            None => st.said = Some((true, crate::tl!("Paste the points below instead.").to_string())),
+        }
+    }
+    ui.add_space(6.0);
+    ui.label(RichText::new(crate::tl!("Or paste them")).strong());
+    ui.add(egui::TextEdit::multiline(&mut f.pasted).hint_text("101, 1000.000, 2000.000, 100.25, KR1 B").desired_rows(5).desired_width(f32::INFINITY));
+    if ui.add_enabled(has_doc(app) && !f.pasted.trim().is_empty(), egui::Button::new(crate::tl!("Draw the pasted points"))).clicked() {
+        match pasted_points(&f.pasted) {
+            Ok(rows) => {
+                let mut q = opts;
+                q["points"] = json!(rows);
+                if run(app, st, "fieldtofinish", q, said).is_some() {
+                    app.canvas.zoom_pending = true;
+                }
+            }
+            Err(e) => st.said = Some((false, e)),
+        }
+    }
+    note(ui, t, crate::tl!("A rerun replaces what the last one drew. Breakline layers' lines are 3D polylines, which Contours and Volumes keep as edges."));
+    st.f2f = f;
+}
+
+#[cfg(test)]
+mod f2f_tests {
+    #[test]
+    fn pasted_points_read_with_commas_tabs_or_spaces() {
+        let rows = super::pasted_points("P,E,N,Z,CODE\n101, 1000.5, 2000.25, 100.1, KR1 B\n102\t1001\t2001\t100.2\tKR1\n103 1002 2002 100.3 BLD JOG 4 10 CLO").unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0][4], "KR1 B");
+        assert_eq!(rows[1][1], 1001.0);
+        assert_eq!(rows[2][4], "BLD JOG 4 10 CLO");
+        assert!(super::pasted_points("101, 1000\n102, x, y").is_err());
     }
 }

@@ -92,6 +92,23 @@
     Files GDAL wrote land where GDAL puts them, and GDAL reads back what CAD Studio writes, every vertex
     unchanged.
   - The panel's coordinate-system pickers and attribute rows fit the panel's width.
+- Phase 5, field to finish (Survey ▸ Points ▸ Field to Finish…, and the panel's Points tools):
+  - FIELDTOFINISH (F2F, XF2F): surveyed shots with field codes, from a points file (P,E,N,Z,code, or with a
+    header) or pasted, become points on their layers, symbols, labels and linework, as Xpress Survey draws them.
+    It uses Xpress Survey's code library (src/survey/f2f.ts): the same layers, colours and symbols, and the same
+    line commands as its line builder (src/survey/topo.ts). Those are a line number after the code (KR1, KR2),
+    B/E/C, RECT (the fourth corner squared from three), JOG (right-angle steps), JPN (join to a shot) and
+    PC … PT or 3PT arcs through the shots. Several codes on one shot are separated by `/`.
+  - A code goes to the key with the longest matching prefix. So TRK1 is a track, not a tree for `TR*`: Xpress
+    Survey sorts whole patterns by length, and its TRK shots go to the trees. Each code on a multi-coded shot
+    runs its own line commands.
+  - The shots are POINTs with their name and code as attributes. Lines on breakline layers are 3D polylines
+    that CONTOURS and VOLUMES keep as edges. Inverts, roofs, eaves and cables stay out of surfaces. Symbols are
+    references to the `XS-SYM-<symbol>` blocks Xpress Survey's drawings use, sized for the plan scale (1:500).
+    Labels give the name, the height and optionally the code. A rerun replaces what the last run drew.
+  - Codes that no key matches get a layer of their own: points, or a line when the code has a line command.
+    Code library files (Carlson .fld, Trimble .fxl and the like) are not read yet. Custom keys can be given to
+    the command.
 
 ## v0.21.0-xs.1 (2026-12-04)
 

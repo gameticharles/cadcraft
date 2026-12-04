@@ -35,19 +35,24 @@ fn stem_of(name: &str) -> String {
     std::path::Path::new(name).file_stem().map_or_else(|| "import".into(), |s| s.to_string_lossy().to_string())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn read_path(path: &str) -> Result<Vec<u8>> {
-    crate::file_access::check_read(path).map_err(|e| bad("gisimport", e))?;
-    let meta = std::fs::metadata(path).map_err(|e| bad("gisimport", format!("{path}: {e}")))?;
+    read_file("gisimport", path)
+}
+
+/// A file's bytes, its path held to the automation roots; errors name `cmd`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn read_file(cmd: &str, path: &str) -> Result<Vec<u8>> {
+    crate::file_access::check_read(path).map_err(|e| bad(cmd, e))?;
+    let meta = std::fs::metadata(path).map_err(|e| bad(cmd, format!("{path}: {e}")))?;
     if meta.len() > MAX_BYTES {
-        return Err(bad("gisimport", format!("{path}: larger than 256 MB")));
+        return Err(bad(cmd, format!("{path}: larger than 256 MB")));
     }
-    std::fs::read(path).map_err(|e| bad("gisimport", format!("{path}: {e}")))
+    std::fs::read(path).map_err(|e| bad(cmd, format!("{path}: {e}")))
 }
 
 #[cfg(target_arch = "wasm32")]
-fn read_path(path: &str) -> Result<Vec<u8>> {
-    Err(bad("gisimport", format!("{path}: paths are not available on the web; give `data` and `name`")))
+pub(super) fn read_file(cmd: &str, path: &str) -> Result<Vec<u8>> {
+    Err(bad(cmd, format!("{path}: paths are not available on the web; give `data` and `name`")))
 }
 
 /// A sibling of a shapefile on disk (`.dbf`, `.prj`), when it is there (any case of the extension).

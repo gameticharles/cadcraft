@@ -132,7 +132,7 @@ new = "Panel::Blocks | Panel::Survey => (vec2(240.0, 260.0), 720.0),"
 [[text]]
 file = "crates/engine/src/file_access/commands.rs"
 old = "    \"export\",\n"
-new = "    \"export\",\n    \"gisexport\", // CAD Studio\n    \"gisimport\", // CAD Studio\n"
+new = "    \"export\",\n    \"fieldtofinish\", // CAD Studio\n    \"gisexport\", // CAD Studio\n    \"gisimport\", // CAD Studio\n"
 
 # GIS files open into the drawing (GISIMPORT): File ▸ Open, window drops, and the browser's picker and drops.
 [[text]]
@@ -243,6 +243,16 @@ text = """
 	On a known station	已知站
 	Open traverse	支导线
 	GIS	地理信息
+	Field to Finish...	野外编码成图...
+	Field to Finish	野外编码成图
+	Plan scale	图纸比例
+	Labels	标注
+	Code	编码
+	File is P, N, E	文件为 P, N, E
+	Choose a points file…	选择点文件…
+	Or paste them	或粘贴
+	Draw the pasted points	绘制粘贴的点
+	Paste the points below instead.	请在下方粘贴点。
 	Data	数据
 	Coordinate System...	坐标系...
 	Convert Coordinates...	坐标转换...
