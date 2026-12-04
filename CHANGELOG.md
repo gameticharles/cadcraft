@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Field code libraries (Survey ▸ Points ▸ Field Code Library…, and the Field to Finish panel's Code library):
+  - CODELIBRARY (F2FLIBRARY, XCODES) reads Trimble feature libraries (.fxl, Trimble Business Center and Access:
+    point, line and polygon features with their layers, colours, whether they go into surfaces, and the
+    library's control codes), Carlson field-to-finish files (.fld, the `#2010V#` text format of Carlson 2010 and
+    later: code, layer, entity type 0 points / 1 2D line / 2 3D line, colour, non-surface), Xpress Survey's
+    library CSV, and Xpress Survey code libraries (.xscodes). A Carlson file from before 2010 (binary) is
+    refused with a reason.
+  - `.xscodes` is our own format: JSON (`"format": "xpress-survey-code-library"`, version 1) with each key's
+    patterns, layer, kind, symbol, colour, breakline, ground, closed and description, Xpress Survey's
+    category, line style and scale flag, and the library's control codes. CODELIBRARY `save` writes one (the
+    library read, the keys given, or the built-in library), and Xpress Survey reads and writes the same files.
+  - FIELDTOFINISH `library` (a path, or {data, name}) codes the shots by a library instead of the built-in
+    codes (`builtIn: true` keeps those after it), and its control codes (Trimble's BL, EL, CL, JP, R3, CS…)
+    work beside the usual B, E, C, RECT, JPN, PC and PT. A library's control words count only after the code,
+    so a library's CL (close) leaves the code CL (centre line) alone. What a format doesn't say is worked out
+    as Xpress Survey does: the symbol from the code and its name, inverts, roofs and cables out of surfaces.
+    A white or black layer colour becomes ACI 7.
+
+## v0.21.0-xs.4 (2026-12-04)
+
 - Phase 5, field to finish (Survey ▸ Points ▸ Field to Finish…, and the panel's Points tools):
   - FIELDTOFINISH (F2F, XF2F): surveyed shots with field codes, from a points file (P,E,N,Z,code, or with a
     header) or pasted, become points on their layers, symbols, labels and linework, as Xpress Survey draws them.
@@ -18,8 +38,7 @@
     references to the `XS-SYM-<symbol>` blocks Xpress Survey's drawings use, sized for the plan scale (1:500).
     Labels give the name, the height and optionally the code. A rerun replaces what the last run drew.
   - Codes that no key matches get a layer of their own: points, or a line when the code has a line command.
-    Code library files (Carlson .fld, Trimble .fxl and the like) are not read yet. Custom keys can be given to
-    the command.
+    Custom keys can be given to the command.
 - Phase 5, parcels and maps (Survey ▸ Parcels and Survey ▸ Data, and the panel's Parcels and Maps tools):
   - LOTSPLIT (LOTDIVIDE, XLOTS): a closed parcel cut into equal lots, or lots of given areas with the rest of
     the parcel the last. The cuts run on one bearing (square to the longest side unless given) or swing from a

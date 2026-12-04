@@ -11,6 +11,7 @@
 mod angle;
 mod background;
 mod attrs;
+mod codelib;
 mod cogo;
 mod contours;
 mod crs;
@@ -114,6 +115,10 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Survey", "Points", "Field to Finish..."])
             .alias(&["f2f", "xf2f"])
             .params(f2f::PARAMS),
+        CommandSpec::new("codelibrary", "Field Code Library...", codelib::run)
+            .menu(&["Survey", "Points", "Field Code Library..."])
+            .alias(&["f2flibrary", "xcodes"])
+            .params(codelib::PARAMS),
         CommandSpec::new("crs", "Coordinate System...", crs::run_crs)
             .menu(&["Survey", "GIS", "Coordinate System..."])
             .alias(&["xcrs"])
@@ -180,7 +185,7 @@ pub const NO_FILES: &[&str] = &[
 ];
 
 /// Ids of the tools' commands that read or write files, each path held to the automation roots where it is touched.
-pub const FILES: &[&str] = &["gisimport", "gisexport", "fieldtofinish"];
+pub const FILES: &[&str] = &["gisimport", "gisexport", "fieldtofinish", "codelibrary"];
 
 #[cfg(test)]
 mod tests {

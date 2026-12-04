@@ -390,21 +390,25 @@ fn features_of(d: &cadcraft_doc::Drawing, e: &cadcraft_doc::Entity) -> Vec<Featu
 }
 
 /// Write `bytes` as `name` (desktop: to the path; web: as a download).
-fn write_out(path: &str, mime: &str, bytes: &[u8]) -> Result<String> {
+pub(super) fn write_out_as(cmd: &str, path: &str, mime: &str, bytes: &[u8]) -> Result<String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = mime;
-        crate::file_access::check_write(path).map_err(|e| bad("gisexport", e))?;
-        std::fs::write(path, bytes).map_err(|e| bad("gisexport", format!("{path}: {e}")))?;
+        crate::file_access::check_write(path).map_err(|e| bad(cmd, e))?;
+        std::fs::write(path, bytes).map_err(|e| bad(cmd, format!("{path}: {e}")))?;
         Ok(path.to_string())
     }
     #[cfg(target_arch = "wasm32")]
     {
         let name = std::path::Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().to_string());
-        let deliver = crate::cmd::file::deliver().ok_or_else(|| bad("gisexport", "files can't be written in this build"))?;
-        deliver(&name, mime, bytes).map_err(|e| bad("gisexport", format!("{name}: {e}")))?;
+        let deliver = crate::cmd::file::deliver().ok_or_else(|| bad(cmd, "files can't be written in this build"))?;
+        deliver(&name, mime, bytes).map_err(|e| bad(cmd, format!("{name}: {e}")))?;
         Ok(name)
     }
+}
+
+fn write_out(path: &str, mime: &str, bytes: &[u8]) -> Result<String> {
+    write_out_as("gisexport", path, mime, bytes)
 }
 
 pub fn run_export(s: &mut Session, p: &Value) -> Result<Value> {

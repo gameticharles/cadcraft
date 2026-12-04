@@ -74,7 +74,7 @@ The tools so far (Survey menu, and the Xpress Survey panel from the toolbar's gr
 - COGO: INVERSE, SIDESHOT, COGOINTERSECT, TRAVERSE (adjustment by Bowditch or transit).
 - GIS: CRS, CRS.CONVERT, CRS.REPROJECT, GISIMPORT and GISEXPORT (GeoJSON, KML, KMZ, shapefiles, CSV).
 - Data: ATTRIBUTES, ATTRIBUTES.SELECT, ATTRIBUTES.LABEL.
-- Points: FIELDTOFINISH (F2F), with Xpress Survey's code library and line commands.
+- Points: FIELDTOFINISH (F2F), with Xpress Survey's code library and line commands; CODELIBRARY (Trimble .fxl, Carlson .fld, Xpress Survey .xscodes and .csv).
 - Parcels: LOTSPLIT, SURVEYTABLE (coordinate, bearing-and-distance and attribute tables).
 - Maps: THEMATIC, MAPBOOK, BACKGROUNDMAP.
 

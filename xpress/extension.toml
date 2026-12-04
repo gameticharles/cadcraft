@@ -133,11 +133,11 @@ file = "crates/ui-egui/src/docking.rs"
 old = "Panel::Blocks => (vec2(240.0, 260.0), 720.0),"
 new = "Panel::Blocks | Panel::Survey => (vec2(240.0, 260.0), 720.0),"
 
-# GISIMPORT and GISEXPORT read and write files (each path held to the automation roots where it is touched).
+# GISIMPORT, GISEXPORT, FIELDTOFINISH and CODELIBRARY read and write files (each path held to the automation roots where it is touched).
 [[text]]
 file = "crates/engine/src/file_access/commands.rs"
 old = "    \"export\",\n"
-new = "    \"export\",\n    \"fieldtofinish\", // CAD Studio\n    \"gisexport\", // CAD Studio\n    \"gisimport\", // CAD Studio\n"
+new = "    \"export\",\n    \"codelibrary\", // CAD Studio\n    \"fieldtofinish\", // CAD Studio\n    \"gisexport\", // CAD Studio\n    \"gisimport\", // CAD Studio\n"
 
 # GIS files open into the drawing (GISIMPORT): File ▸ Open, window drops, and the browser's picker and drops.
 [[text]]
@@ -249,6 +249,7 @@ text = """
 	Open traverse	支导线
 	GIS	地理信息
 	Field to Finish...	野外编码成图...
+	Field Code Library...	野外编码库...
 	Parcels	宗地
 	Split a Parcel into Lots...	宗地分割...
 	Survey Table...	测量表...
@@ -273,6 +274,12 @@ text = """
 	Attributes...	属性...
 	Select by Attribute...	按属性选择...
 	Label by Attribute...	按属性标注...
+	Code library	编码库
+	codes	个编码
+	Built-in (Xpress Survey)	内置 (Xpress Survey)
+	Load a library…	加载编码库…
+	Use the built-in	使用内置
+	Save as .xscodes…	另存为 .xscodes…
 	Lot Split	宗地分割
 	Thematic Map	专题图
 	Map Book	图册

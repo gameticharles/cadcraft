@@ -12,12 +12,14 @@
 //!   `JOG a b …` steps at right angles (negative turns left), `JPN p` joins to shot `p`, and `PC … (OC) … PT` or
 //!   `3PT` runs are drawn as arcs through the shots.
 //! - Codes for inverts, roofs, eaves and cables are never read into a surface.
+//! - A code library file (`library`: Trimble .fxl, Carlson .fld, Xpress Survey .xscodes or .csv; see codelib.rs)
+//!   replaces the built-in codes, and its own control codes (Trimble's BL, EL, CL, JP, R3…) work beside the usual.
 //!
 //! Shots are POINTs (xdata `pt:f2f:<name>`, read into surfaces), with their name and code as attributes. Breakline
 //! layers' lines are 3D polylines (xdata `brk:f2f`), which CONTOURS and VOLUMES keep as edges; other lines are 2D.
 //! Symbols are references to the `XS-SYM-<symbol>` blocks Xpress Survey's drawings use.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use cadcraft_color::{Color, Rgb};
@@ -31,7 +33,7 @@ use super::out;
 use crate::cmd::{bad, bool_or, f64_or, str_param};
 use crate::{Result, Session};
 
-pub const PARAMS: &str = "{path? | data (base64) + name: a points file (P,E,N,Z,code, or with a header), or points?: [[name, e, n, z, code], …], swapXY?: the file is P,N,E (false), keys?: [{pattern: \"KR*|EP*\", layer, kind: points | line | polygon | both, symbol?, color?: \"#rrggbb\", breakline?, ground?: read into surfaces (true), closed?}] before the built-in ones, builtIn?: use the built-in keys too (true), labels?: {name, height, code} (name and height true), textHeight?, scale?: plan scale 1:n the symbols are sized for (500), replace?: erase what the last run drew (true)} → {shots, points, lines, symbols, layers: [{name, shots, lines}], squared, jogs, arcs, notGround}";
+pub const PARAMS: &str = "{path? | data (base64) + name: a points file (P,E,N,Z,code, or with a header), or points?: [[name, e, n, z, code], …], swapXY?: the file is P,N,E (false), keys?: [{pattern: \"KR*|EP*\", layer, kind: points | line | polygon | both, symbol?, color?: \"#rrggbb\", breakline?, ground?: read into surfaces (true), closed?}] first, library?: a code library file (.xscodes, Trimble .fxl, Carlson .fld, Xpress Survey .csv) as a path or {data: base64, name}, its control codes too, controls?: {begin, end, close, rect, join, pc, pt: [the library's own words]}, builtIn?: the built-in keys after those (true, false with a library), labels?: {name, height, code} (name and height true), textHeight?, scale?: plan scale 1:n the symbols are sized for (500), replace?: erase what the last run drew (true)} → {shots, points, lines, symbols, layers: [{name, shots, lines}], squared, jogs, arcs, notGround}";
 
 /// Rows read at most from one file.
 const MAX_SHOTS: usize = 200_000;
@@ -57,6 +59,25 @@ pub struct Key {
     pub breakline: bool,
     pub ground: bool,
     pub closed: bool,
+    /// What the code is (a library's name for it).
+    pub description: String,
+    /// Xpress Survey's fields CAD Studio carries through unchanged (category, lineStyle, scaleParam).
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// The symbols F2F draws.
+pub const SYMBOL_IDS: [&str; 8] = ["spot", "beacon", "benchmark", "tree", "palm", "pole", "manhole", "valve"];
+
+/// A code library's own control codes, beside the usual ones (B, E, C, RECT, JPN, PC, PT…).
+#[derive(Clone, Debug, Default)]
+pub struct Controls {
+    pub begin: Vec<String>,
+    pub end: Vec<String>,
+    pub close: Vec<String>,
+    pub rect: Vec<String>,
+    pub join: Vec<String>,
+    pub pc: Vec<String>,
+    pub pt: Vec<String>,
 }
 
 fn rgb(hex: &str) -> Rgb {
@@ -74,6 +95,8 @@ fn key(pattern: &str, layer: &str, kind: Kind, symbol: Option<&str>, color: &str
         breakline,
         ground,
         closed,
+        description: String::new(),
+        extra: BTreeMap::new(),
     }
 }
 
@@ -124,33 +147,34 @@ pub fn match_key<'a>(code: &str, keys: &'a [Key]) -> Option<&'a Key> {
     best.map(|(_, k)| k)
 }
 
-fn keys_from(p: &Value) -> Result<Vec<Key>> {
+/// The keys to code by: `keys`, then a `library` file's (or the built-in library unless `builtIn` is false;
+/// with a library it is left out unless asked for), and the control codes they bring.
+fn keys_from(p: &Value) -> Result<(Vec<Key>, Controls)> {
     let mut keys = Vec::new();
     for k in p.get("keys").and_then(Value::as_array).into_iter().flatten() {
-        let pattern = k["pattern"].as_str().ok_or_else(|| bad("fieldtofinish", "each key needs a `pattern`"))?;
-        let layer = k["layer"].as_str().filter(|l| !l.trim().is_empty()).unwrap_or(pattern.split('|').next().unwrap_or("F2F").trim_end_matches('*'));
-        let kind = match k["kind"].as_str().unwrap_or("points") {
-            "line" | "polyline" => Kind::Line,
-            "polygon" => Kind::Polygon,
-            "both" => Kind::Both,
-            _ => Kind::Points,
-        };
-        let line = kind != Kind::Points;
-        keys.push(Key {
-            patterns: pattern.split('|').map(|p| p.trim().to_ascii_uppercase()).filter(|p| !p.is_empty()).collect(),
-            layer: layer.to_string(),
-            kind,
-            symbol: k["symbol"].as_str().filter(|s| SYMBOLS.iter().any(|(id, _, _)| id == s)).map(str::to_string),
-            color: k["color"].as_str().map_or(Rgb(0x02, 0x84, 0xc7), rgb),
-            breakline: k["breakline"].as_bool().unwrap_or(line),
-            ground: k["ground"].as_bool().unwrap_or(true),
-            closed: k["closed"].as_bool().unwrap_or(kind == Kind::Polygon),
-        });
+        keys.push(super::codelib::key_from_json(k, "fieldtofinish")?);
     }
-    if bool_or(p, "builtIn", true) {
+    let mut controls = super::codelib::controls_from_json(p.get("controls").unwrap_or(&Value::Null));
+    let library = p.get("library").filter(|v| !v.is_null());
+    if let Some(v) = library {
+        let lib = super::codelib::from_param(v, "fieldtofinish")?;
+        keys.extend(lib.keys);
+        for (to, from) in [
+            (&mut controls.begin, lib.controls.begin),
+            (&mut controls.end, lib.controls.end),
+            (&mut controls.close, lib.controls.close),
+            (&mut controls.rect, lib.controls.rect),
+            (&mut controls.join, lib.controls.join),
+            (&mut controls.pc, lib.controls.pc),
+            (&mut controls.pt, lib.controls.pt),
+        ] {
+            to.extend(from);
+        }
+    }
+    if bool_or(p, "builtIn", library.is_none()) {
         keys.extend(default_keys());
     }
-    Ok(keys)
+    Ok((keys, controls))
 }
 
 // ---------------------------------------------------------------------------------------------------- codes
@@ -212,31 +236,40 @@ pub fn split_line_number(first: &str) -> (String, Option<String>) {
 }
 
 /// A shot's description as its codes (Xpress Survey's parsePointCodeTokens). Empty is a ground shot (`GL`).
+#[cfg(test)]
 pub fn parse_codes(raw: &str) -> Vec<Token> {
-    let parts: Vec<&str> = raw.split(['/', ',']).map(str::trim).filter(|s| !s.is_empty()).collect();
-    if parts.is_empty() {
-        return vec![parse_part("GL")];
-    }
-    parts.into_iter().map(parse_part).collect()
+    parse_codes_with(raw, &Controls::default())
 }
 
-fn parse_part(part: &str) -> Token {
+/// [`parse_codes`] with a library's own control codes too. Those are looked for after the code only, so a
+/// library's CL (close) doesn't take the code CL (centre line).
+pub fn parse_codes_with(raw: &str, c: &Controls) -> Vec<Token> {
+    let parts: Vec<&str> = raw.split(['/', ',']).map(str::trim).filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return vec![parse_part("GL", c)];
+    }
+    parts.into_iter().map(|p| parse_part(p, c)).collect()
+}
+
+fn parse_part(part: &str, c: &Controls) -> Token {
     let w = words(part);
+    let after = w.get(1..).unwrap_or(&[]);
+    let own = |list: &[String]| after.iter().any(|x| list.contains(x));
     let has = |names: &[&str]| w.iter().any(|x| names.contains(&x.as_str()));
-    let action = if has(&["RECT", "REC"]) {
+    let action = if has(&["RECT", "REC"]) || own(&c.rect) {
         Some(Action::Rect)
-    } else if has(&["CLO", "CLS", "CLOSE", "C"]) {
+    } else if has(&["CLO", "CLS", "CLOSE", "C"]) || own(&c.close) {
         Some(Action::Close)
-    } else if has(&["GAP", "END", "STOP", "E"]) {
+    } else if has(&["GAP", "END", "STOP", "E"]) || own(&c.end) {
         Some(Action::End)
-    } else if has(&["ST", "BEG", "START", "B"]) {
+    } else if has(&["ST", "BEG", "START", "B"]) || own(&c.begin) {
         Some(Action::Begin)
     } else {
         None
     };
-    let curve = if has(&["PC"]) {
+    let curve = if has(&["PC"]) || own(&c.pc) {
         Some(Curve::Pc)
-    } else if has(&["PT"]) && w.len() > 1 {
+    } else if (has(&["PT"]) && w.len() > 1) || own(&c.pt) {
         // A lone `PT` is the palm code; after a code it ends a curve.
         Some(Curve::Pt)
     } else if has(&["OC"]) {
@@ -251,6 +284,19 @@ fn parse_part(part: &str) -> Token {
         for kw in ["JPN", "JOIN"] {
             if let Some(rest) = x.strip_prefix(kw) {
                 return if rest.is_empty() { w.get(i + 1).cloned() } else { Some(rest.to_string()) };
+            }
+        }
+        // A library's own (JP 12, JP12), after the code.
+        if i > 0 {
+            for kw in &c.join {
+                if let Some(rest) = x.strip_prefix(kw.as_str()) {
+                    if rest.is_empty() {
+                        return w.get(i + 1).cloned();
+                    }
+                    if rest.starts_with(|ch: char| ch.is_ascii_digit()) {
+                        return Some(rest.to_string());
+                    }
+                }
             }
         }
         None
@@ -501,12 +547,12 @@ struct Stats {
 }
 
 /// The shots' points on their keys' layers, with RECT and JOG corners worked out (processFieldToFinish).
-fn process(shots: &[Shot], keys: &mut Vec<Key>, stats: &mut Stats) -> Vec<Pt> {
+fn process(shots: &[Shot], keys: &mut Vec<Key>, controls: &Controls, stats: &mut Stats) -> Vec<Pt> {
     let mut pts: Vec<Pt> = Vec::new();
     // The line each code and number is on so far, for RECT's three corners and JOG's last leg.
     let mut running: HashMap<(usize, String), Vec<[f64; 3]>> = HashMap::new();
     for (i, s) in shots.iter().enumerate() {
-        for token in parse_codes(&s.code) {
+        for token in parse_codes_with(&s.code, controls) {
             let k = match match_key(&token.code, keys).map(|k| k.layer.clone()) {
                 Some(layer) => keys.iter().position(|k| k.layer == layer).unwrap_or(0),
                 None => {
@@ -525,6 +571,8 @@ fn process(shots: &[Shot], keys: &mut Vec<Key>, stats: &mut Stats) -> Vec<Pt> {
                                 breakline: line,
                                 ground: true,
                                 closed: false,
+                                description: String::new(),
+                                extra: BTreeMap::new(),
                             });
                             keys.len() - 1
                         }
@@ -690,7 +738,8 @@ fn ensure_layer(s: &mut Session, name: &str, color: Rgb) -> Result<()> {
     if d.ensure_layer(name)
         && let Some(l) = d.layer_mut(name)
     {
-        l.color = Color::True(color);
+        // White or black (a library's "white" layer) is ACI 7, which shows on dark and light backgrounds.
+        l.color = if matches!(color, Rgb(255, 255, 255) | Rgb(0, 0, 0)) { Color::from_aci(7) } else { Color::True(color) };
     }
     Ok(())
 }
@@ -707,9 +756,9 @@ pub fn run(s: &mut Session, p: &Value) -> Result<Value> {
     if shots.len() > MAX_SHOTS {
         return Err(bad("fieldtofinish", format!("more than {MAX_SHOTS} points")));
     }
-    let mut keys = keys_from(p)?;
+    let (mut keys, controls) = keys_from(p)?;
     let mut stats = Stats::default();
-    let pts = process(&shots, &mut keys, &mut stats);
+    let pts = process(&shots, &mut keys, &controls, &mut stats);
 
     if bool_or(p, "replace", true) {
         for what in ["pt:f2f", "brk:f2f", "f2f:"] {
@@ -857,7 +906,7 @@ mod tests {
     fn run_lines(shots: &[Shot]) -> (Vec<Line>, Stats) {
         let mut keys = default_keys();
         let mut st = Stats::default();
-        let pts = process(shots, &mut keys, &mut st);
+        let pts = process(shots, &mut keys, &Controls::default(), &mut st);
         let by: HashMap<String, [f64; 3]> = pts.iter().filter(|p| p.shot.is_some()).map(|p| (p.name.to_ascii_uppercase(), p.at)).collect();
         let mut all = Vec::new();
         for ki in 0..keys.len() {
@@ -944,6 +993,45 @@ mod tests {
         assert_eq!(points, 6, "a rerun replaces what the last drew");
         let bld = d.space(&space).unwrap().iter().find(|e| matches!(e.kind, EntityKind::Polyline3d(_))).expect("the building is a breakline");
         assert!(out::made_as(&bld.common.xdata, "brk:f2f"));
+    }
+
+    #[test]
+    fn a_trimble_library_codes_the_shots_with_its_own_control_codes() {
+        let fxl = r#"<FeatureCodingDefinitions xmlns="http://trimble.com/schema/fxl">
+  <ControlCodeDefinitions>
+    <ControlCodeDefinition Type="Start" Code="BL" /><ControlCodeDefinition Type="End" Code="EL" />
+    <ControlCodeDefinition Type="Close" Code="CL" /><ControlCodeDefinition Type="JoinToPoint" Code="JP" />
+  </ControlCodeDefinitions>
+  <FeatureDefinitions>
+    <LineFeatureDefinition Code="FENCL" Name="Fence" Color="FFA52A2A" Layer="Fences" />
+    <PolygonFeatureDefinition Code="BLDG" Name="Building" Layer="Buildings" BorderColor="FF7C3AED" />
+    <LineFeatureDefinition Code="CL" Name="Centre line" Color="FF0000FF" Layer="Centre lines" />
+    <PointFeatureDefinition Code="TREE" Name="Tree" Color="FF008000" Layer="Trees" />
+  </FeatureDefinitions>
+</FeatureCodingDefinitions>"#;
+        let mut s = Session::new();
+        s.execute("new", &json!({})).unwrap();
+        let lib = json!({ "data": crate::cmd::file::base64_encode(fxl.as_bytes()), "name": "site.fxl" });
+        let p = json!({ "library": lib, "points": [
+            ["1", 0.0, 0.0, 10.0, "FENCL1 BL"], ["2", 10.0, 0.0, 10.0, "FENCL1"], ["3", 10.0, 5.0, 10.0, "FENCL1 EL"],
+            ["4", 20.0, 0.0, 10.0, "BLDG1 BL"], ["5", 30.0, 0.0, 10.0, "BLDG1"], ["6", 30.0, 8.0, 10.0, "BLDG1 CL"],
+            ["7", 40.0, 0.0, 10.0, "CL1"], ["8", 50.0, 0.0, 10.0, "CL1 JP 1"],
+            ["9", 5.0, 5.0, 10.0, "TREE"], ["10", 6.0, 6.0, 10.0, "GL"],
+        ]});
+        let r = run(&mut s, &p).unwrap();
+        let layers: Vec<&str> = r["layers"].as_array().unwrap().iter().filter_map(|l| l["name"].as_str()).collect();
+        assert!(layers.contains(&"Fences") && layers.contains(&"Buildings") && layers.contains(&"Trees") && layers.contains(&"Centre lines"), "{layers:?}");
+        assert!(!layers.iter().any(|l| l.contains("Ground Levels")), "a library replaces the built-in codes: {layers:?}");
+        assert!(layers.contains(&"GL Points"), "a code the library lacks gets its own layer: {layers:?}");
+        let d = s.doc().unwrap();
+        let on = |layer: &str| d.model.iter().filter(|e| e.common.layer == layer && !matches!(e.kind, EntityKind::Point(_) | EntityKind::Text(_) | EntityKind::Insert(_))).cloned().collect::<Vec<_>>();
+        // CL after BLDG1 closes it; CL as the code is the centre line, which JP 1 joins to shot 1.
+        let bld = on("Buildings");
+        assert!(bld.iter().any(|e| match &e.kind { EntityKind::Polyline3d(p) => p.closed, EntityKind::LwPolyline(p) => p.closed, _ => false }), "{bld:?}");
+        let cl = on("Centre lines");
+        let pts: Vec<(f64, f64)> = cl.iter().flat_map(|e| match &e.kind { EntityKind::Polyline3d(p) => p.points.iter().map(|q| (q.x, q.y)).collect::<Vec<_>>(), EntityKind::LwPolyline(p) => p.vertices.iter().map(|v| (v.p.x, v.p.y)).collect(), _ => vec![] }).collect();
+        assert!(pts.contains(&(0.0, 0.0)), "JP 1 joins the centre line to shot 1: {pts:?}");
+        assert_eq!(on("Fences").len(), 1);
     }
 
     #[test]

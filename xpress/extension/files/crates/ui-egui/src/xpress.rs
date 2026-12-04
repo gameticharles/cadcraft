@@ -60,6 +60,9 @@ const TYPED: &[(&str, Tool)] = &[
     ("fieldtofinish", Tool::F2f),
     ("f2f", Tool::F2f),
     ("xf2f", Tool::F2f),
+    ("codelibrary", Tool::F2f),
+    ("f2flibrary", Tool::F2f),
+    ("xcodes", Tool::F2f),
     ("lotsplit", Tool::Lots),
     ("lotdivide", Tool::Lots),
     ("xlots", Tool::Lots),
@@ -1791,11 +1794,13 @@ struct F2f {
     code: bool,
     swap_xy: bool,
     pasted: String,
+    /// A code library loaded (CODELIBRARY's answer: name, format, keys, controls); none: the built-in one.
+    library: Option<Value>,
 }
 
 impl Default for F2f {
     fn default() -> Self {
-        Self { scale: 500.0, name: true, height: true, code: false, swap_xy: false, pasted: String::new() }
+        Self { scale: 500.0, name: true, height: true, code: false, swap_xy: false, pasted: String::new(), library: None }
     }
 }
 
@@ -1825,8 +1830,81 @@ fn pasted_points(text: &str) -> Result<Vec<Value>, String> {
     Ok(out)
 }
 
+thread_local! {
+    /// A code library the file dialog has loaded, for the panel to take when next drawn.
+    static LOADED_LIBRARY: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The code library row: which library codes the shots, and loading or saving one.
+fn library_row(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, f: &mut F2f, t: &Tokens) {
+    if let Some(lib) = LOADED_LIBRARY.with(|l| l.borrow_mut().take()) {
+        st.said = Some((true, crate::tf!("{n} codes from {name}", n = lib["count"].to_string(), name = lib["name"].as_str().unwrap_or("").to_string())));
+        f.library = Some(lib);
+    }
+    ui.label(RichText::new(crate::tl!("Code library")).strong());
+    let shown = match &f.library {
+        Some(l) => format!("{}  ({} {})", l["name"].as_str().unwrap_or(""), l["count"], crate::tl!("codes")),
+        None => crate::tl!("Built-in (Xpress Survey)").to_string(),
+    };
+    ui.label(RichText::new(shown).color(t.text_dim));
+    ui.horizontal_wrapped(|ui| {
+        if ui.add_enabled(has_doc(app), egui::Button::new(crate::tl!("Load a library…"))).on_hover_text(crate::tl!("Trimble .fxl, Carlson .fld, Xpress Survey .xscodes or its .csv")).clicked() {
+            let asked = app.pick_then(crate::Pick::Open, |app, path| {
+                let r = app.run("codelibrary", json!({ "path": path }));
+                if let Ok(v) = &r {
+                    LOADED_LIBRARY.with(|l| *l.borrow_mut() = Some(v.clone()));
+                }
+                r.map(|_| Value::Null)
+            });
+            match asked {
+                Some(Err(e)) => st.said = Some((false, e)),
+                None => st.said = Some((false, crate::tl!("Libraries are loaded in the desktop app, or by Xpress Survey.").to_string())),
+                Some(Ok(_)) => {}
+            }
+        }
+        if f.library.is_some() && ui.button(crate::tl!("Use the built-in")).clicked() {
+            f.library = None;
+        }
+        if ui.add_enabled(has_doc(app), egui::Button::new(crate::tl!("Save as .xscodes…"))).on_hover_text(crate::tl!("Xpress Survey's own code library file, which Xpress Survey reads too")).clicked() {
+            let mut q = match &f.library {
+                Some(l) => json!({ "keys": l["keys"], "controls": l["controls"], "name": l["name"] }),
+                None => json!({}),
+            };
+            let name = format!("{}.xscodes", f.library.as_ref().and_then(|l| l["name"].as_str()).filter(|n| !n.is_empty()).unwrap_or("Xpress Survey codes"));
+            let opts = q.clone();
+            let asked = app.pick_then(crate::Pick::Save(name.clone()), move |app, path| {
+                let mut q = opts;
+                q["save"] = json!(path);
+                app.run("codelibrary", q)
+            });
+            let done = |v: &Value| crate::tf!("{n} codes saved to {path}", n = v["count"].to_string(), path = v["saved"].as_str().unwrap_or("").to_string());
+            match asked {
+                Some(Ok(v)) if !v.is_null() => st.said = Some((true, done(&v))),
+                Some(Err(e)) => st.said = Some((false, e)),
+                Some(Ok(_)) => {}
+                // No file dialog (the web): downloaded.
+                None => {
+                    q["save"] = json!(name);
+                    run(app, st, "codelibrary", q, done);
+                }
+            }
+        }
+    });
+}
+
+/// The library part of FIELDTOFINISH's parameters.
+fn library_params(f: &F2f, q: &mut Value) {
+    if let Some(l) = &f.library {
+        q["keys"] = l["keys"].clone();
+        q["controls"] = l["controls"].clone();
+        q["builtIn"] = json!(false);
+    }
+}
+
 fn f2f_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
     let mut f = std::mem::take(&mut st.f2f);
+    library_row(app, ui, st, &mut f, t);
+    ui.add_space(4.0);
     note(
         ui,
         t,
@@ -1850,11 +1928,12 @@ fn f2f_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
             ui.checkbox(&mut f.swap_xy, "");
         });
     });
-    let opts = json!({
+    let mut opts = json!({
         "scale": f.scale,
         "labels": { "name": f.name, "height": f.height, "code": f.code },
         "swapXY": f.swap_xy,
     });
+    library_params(&f, &mut opts);
     let said = |v: &Value| crate::tf!("{p} points, {l} lines, {s} symbols", p = v["points"].to_string(), l = v["lines"].to_string(), s = v["symbols"].to_string());
     ui.add_space(6.0);
     if ui.add_enabled(has_doc(app), egui::Button::new(RichText::new(crate::tl!("Choose a points file…")).strong())).clicked() {
