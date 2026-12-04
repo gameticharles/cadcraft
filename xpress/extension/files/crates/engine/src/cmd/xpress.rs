@@ -8,13 +8,18 @@
 //! Objects the tools make carry xdata under the application `XPRESS` (as Xpress Survey's jobs do): a `1000` string
 //! saying what the object is (`contour:major`), then values (`1040` reals) where they help.
 
+mod angle;
+mod cogo;
 mod contours;
 mod out;
 mod profile;
 mod sample;
 mod spots;
 mod surface;
+mod traverse;
 mod volume;
+
+pub use cogo::take_pick;
 
 use super::CommandSpec;
 
@@ -52,11 +57,34 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Survey", "Terrain", "Cross Sections..."])
             .alias(&["xsec", "crosssections"])
             .params(profile::SECTIONS_PARAMS),
+        CommandSpec::new("inverse", "Inverse", cogo::run_inverse)
+            .menu(&["Survey", "COGO", "Inverse"])
+            .alias(&["xinv", "inv"])
+            .params(cogo::INVERSE_PARAMS)
+            .interactive(|_| Ok(Box::new(cogo::InverseM::default()))),
+        CommandSpec::new("sideshot", "Point by Bearing and Distance", cogo::run_sideshot)
+            .menu(&["Survey", "COGO", "Point by Bearing and Distance"])
+            .alias(&["xpt", "bd"])
+            .params(cogo::SIDESHOT_PARAMS)
+            .interactive(|_| Ok(Box::new(cogo::SideshotM::default()))),
+        CommandSpec::new("cogointersect", "Intersection...", cogo::run_intersect)
+            .menu(&["Survey", "COGO", "Intersection..."])
+            .alias(&["xint"])
+            .params(cogo::INTERSECT_PARAMS),
+        CommandSpec::new("traverse", "Traverse Adjustment...", traverse::run)
+            .menu(&["Survey", "COGO", "Traverse Adjustment..."])
+            .alias(&["xtrav", "trav"])
+            .params(traverse::PARAMS),
+        CommandSpec::new("xpress.pickpoint", "Pick a Point for the Panel", cogo::run_pickpoint)
+            .params("{at: [e, n, z?]} (the panel's Pick buttons run it on the canvas)")
+            .noundo()
+            .interactive(|_| Ok(Box::new(cogo::PickM))),
     ]
 }
 
 /// Ids of the tools' commands that touch no files (CADCraft's file-access lists).
-pub const NO_FILES: &[&str] = &["contours", "surface.info", "spotheights", "gridheights", "volumes", "profile", "xsections"];
+pub const NO_FILES: &[&str] =
+    &["contours", "surface.info", "spotheights", "gridheights", "volumes", "profile", "xsections", "inverse", "sideshot", "cogointersect", "traverse", "xpress.pickpoint"];
 
 #[cfg(test)]
 mod tests {

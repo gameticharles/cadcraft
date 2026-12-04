@@ -29,6 +29,11 @@ const TYPED: &[(&str, Tool)] = &[
     ("xsections", Tool::Sections),
     ("xsec", Tool::Sections),
     ("crosssections", Tool::Sections),
+    ("cogointersect", Tool::Intersect),
+    ("xint", Tool::Intersect),
+    ("traverse", Tool::Traverse),
+    ("xtrav", Tool::Traverse),
+    ("trav", Tool::Traverse),
 ];
 
 /// Survey ▸ Xpress Survey Panel, the toolbar icon, and the tools typed on the command line open the panel.
@@ -64,10 +69,15 @@ enum Tool {
     Volumes,
     Profile,
     Sections,
+    Inverse,
+    Sideshot,
+    Intersect,
+    Traverse,
 }
 
 impl Tool {
     const TERRAIN: [Tool; 6] = [Tool::Contours, Tool::Spots, Tool::Grid, Tool::Volumes, Tool::Profile, Tool::Sections];
+    const COGO: [Tool; 4] = [Tool::Inverse, Tool::Sideshot, Tool::Intersect, Tool::Traverse];
     fn label(self) -> &'static str {
         match self {
             Tool::Contours => crate::tl!("Contours from Points"),
@@ -76,6 +86,10 @@ impl Tool {
             Tool::Volumes => crate::tl!("Earthwork Volumes"),
             Tool::Profile => crate::tl!("Profile"),
             Tool::Sections => crate::tl!("Cross Sections"),
+            Tool::Inverse => crate::tl!("Inverse"),
+            Tool::Sideshot => crate::tl!("Bearing and Distance"),
+            Tool::Intersect => crate::tl!("Intersection"),
+            Tool::Traverse => crate::tl!("Traverse"),
         }
     }
 }
@@ -143,6 +157,7 @@ struct State {
     section_vexag: f64,
     columns: u32,
     with_design: bool,
+    cogo: Cogo,
     /// What the last run said.
     said: Option<(bool, String)>,
 }
@@ -183,6 +198,7 @@ impl Default for State {
             section_vexag: 1.0,
             columns: 3,
             with_design: false,
+            cogo: Cogo::default(),
             said: None,
         }
     }
@@ -198,19 +214,23 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
     if let Some(tool) = ASKED.with(std::cell::Cell::take) {
         st.tool = tool;
     }
+    take_pick(app, &mut st.cogo);
     let t = Tokens::get();
     ui.add_space(6.0);
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| {
-        ui.label(RichText::new(crate::tl!("Terrain")).strong());
-        ui.add_space(2.0);
-        ui.horizontal_wrapped(|ui| {
-            for tool in Tool::TERRAIN {
-                if ui.selectable_label(st.tool == tool, tool.label()).clicked() && st.tool != tool {
-                    st.tool = tool;
-                    st.said = None;
+        for (group, tools) in [(crate::tl!("Terrain"), &Tool::TERRAIN[..]), (crate::tl!("COGO"), &Tool::COGO[..])] {
+            ui.label(RichText::new(group).strong());
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                for &tool in tools {
+                    if ui.selectable_label(st.tool == tool, tool.label()).clicked() && st.tool != tool {
+                        st.tool = tool;
+                        st.said = None;
+                    }
                 }
-            }
-        });
+            });
+            ui.add_space(4.0);
+        }
         ui.separator();
         match st.tool {
             Tool::Contours => contours(app, ui, &mut st, &t),
@@ -219,6 +239,10 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
             Tool::Volumes => volumes(app, ui, &mut st, &t),
             Tool::Profile => profile(app, ui, &mut st, &t),
             Tool::Sections => sections(app, ui, &mut st, &t),
+            Tool::Inverse => inverse(app, ui, &mut st, &t),
+            Tool::Sideshot => sideshot(app, ui, &mut st, &t),
+            Tool::Intersect => intersect(app, ui, &mut st, &t),
+            Tool::Traverse => traverse(app, ui, &mut st, &t),
         }
         if let Some((ok, said)) = &st.said {
             ui.add_space(4.0);
@@ -654,5 +678,547 @@ fn sections(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
         p["vexag"] = json!(st.section_vexag);
         p["columns"] = json!(st.columns);
         run(app, st, "xsections", p, |v| crate::tf!("{n} sections", n = v["sections"].to_string()));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------- COGO
+
+/// A field the canvas pick fills.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    InverseA,
+    InverseB,
+    ShotFrom,
+    IntersectA,
+    IntersectB,
+    TraverseStart,
+    TraverseBacksight,
+    TraverseEnd,
+}
+
+/// A point typed or picked: easting, northing and an optional height, as typed.
+#[derive(Clone, Debug, Default)]
+struct PointText {
+    e: String,
+    n: String,
+    z: String,
+}
+
+impl PointText {
+    fn set(&mut self, p: [f64; 3]) {
+        self.e = format!("{:.3}", p[0]);
+        self.n = format!("{:.3}", p[1]);
+        self.z = if p[2].is_finite() && p[2] != 0.0 { format!("{:.3}", p[2]) } else { String::new() };
+    }
+    fn value(&self) -> Option<Value> {
+        let e: f64 = self.e.trim().parse().ok()?;
+        let n: f64 = self.n.trim().parse().ok()?;
+        Some(match self.z.trim().parse::<f64>() {
+            Ok(z) => json!([e, n, z]),
+            Err(_) => json!([e, n]),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum By {
+    #[default]
+    Bearing,
+    Distance,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Ends {
+    #[default]
+    Loop,
+    OnPoint,
+    Open,
+}
+
+#[derive(Clone, Debug)]
+struct LegText {
+    to: String,
+    angle: String,
+    distance: String,
+}
+
+#[derive(Clone, Debug)]
+struct Cogo {
+    picking: Option<Slot>,
+    inv_a: PointText,
+    inv_b: PointText,
+    inv_label: bool,
+    inverse: Option<Value>,
+    from: PointText,
+    bearing: String,
+    distance: String,
+    dz: String,
+    name: String,
+    line: bool,
+    occupy: bool,
+    int_a: PointText,
+    int_b: PointText,
+    by_a: By,
+    by_b: By,
+    value_a: String,
+    value_b: String,
+    found: Vec<[f64; 2]>,
+    start: PointText,
+    start_name: String,
+    angles: bool,
+    backsight_point: bool,
+    backsight: String,
+    ro: PointText,
+    legs: Vec<LegText>,
+    pasted: String,
+    ends: Ends,
+    end: PointText,
+    closing_angle: String,
+    closing_bearing: String,
+    method: usize,
+    scale: f64,
+    dotted: bool,
+    solved: Option<Value>,
+}
+
+impl Default for Cogo {
+    fn default() -> Self {
+        Self {
+            picking: None,
+            inv_a: PointText::default(),
+            inv_b: PointText::default(),
+            inv_label: false,
+            inverse: None,
+            from: PointText::default(),
+            bearing: String::new(),
+            distance: String::new(),
+            dz: String::new(),
+            name: String::new(),
+            line: true,
+            occupy: false,
+            int_a: PointText::default(),
+            int_b: PointText::default(),
+            by_a: By::Bearing,
+            by_b: By::Bearing,
+            value_a: String::new(),
+            value_b: String::new(),
+            found: Vec::new(),
+            start: PointText::default(),
+            start_name: "A".into(),
+            angles: true,
+            backsight_point: false,
+            backsight: String::new(),
+            ro: PointText::default(),
+            legs: (1..=3).map(|i| LegText { to: format!("T{i}"), angle: String::new(), distance: String::new() }).collect(),
+            pasted: String::new(),
+            ends: Ends::Loop,
+            end: PointText::default(),
+            closing_angle: String::new(),
+            closing_bearing: String::new(),
+            method: 0,
+            scale: 1.0,
+            dotted: false,
+            solved: None,
+        }
+    }
+}
+
+/// A point picked on the canvas goes to the field that asked for it; a pick given up clears the request.
+fn take_pick(app: &CadApp, c: &mut Cogo) {
+    let Some(slot) = c.picking else { return };
+    if let Some(p) = cadcraft_engine::cmd::xpress::take_pick() {
+        c.picking = None;
+        match slot {
+            Slot::InverseA => c.inv_a.set(p),
+            Slot::InverseB => c.inv_b.set(p),
+            Slot::ShotFrom => c.from.set(p),
+            Slot::IntersectA => c.int_a.set(p),
+            Slot::IntersectB => c.int_b.set(p),
+            Slot::TraverseStart => c.start.set(p),
+            Slot::TraverseBacksight => c.ro.set(p),
+            Slot::TraverseEnd => c.end.set(p),
+        }
+    } else if app.session.running.is_none() {
+        c.picking = None;
+    }
+}
+
+/// E, N (and Z) fields with a button that picks the point on the canvas.
+fn point_fields(app: &mut CadApp, ui: &mut egui::Ui, label: &str, slot: Slot, c: &mut Cogo, with_z: bool, t: &Tokens) {
+    let picking = c.picking == Some(slot);
+    let text = match slot {
+        Slot::InverseA => &mut c.inv_a,
+        Slot::InverseB => &mut c.inv_b,
+        Slot::ShotFrom => &mut c.from,
+        Slot::IntersectA => &mut c.int_a,
+        Slot::IntersectB => &mut c.int_b,
+        Slot::TraverseStart => &mut c.start,
+        Slot::TraverseBacksight => &mut c.ro,
+        Slot::TraverseEnd => &mut c.end,
+    };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).color(t.text_dim));
+        let pick = egui::Button::new(if picking { crate::tl!("Picking…") } else { crate::tl!("Pick") }).small();
+        if ui.add_enabled(has_doc(app) && !picking, pick).on_hover_text(crate::tl!("Pick the point in the drawing (snaps apply)")).clicked() {
+            c.picking = Some(slot);
+            app.start("xpress.pickpoint");
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("E");
+        ui.add_sized([88.0, 20.0], egui::TextEdit::singleline(&mut text.e));
+        ui.label("N");
+        ui.add_sized([88.0, 20.0], egui::TextEdit::singleline(&mut text.n));
+        if with_z {
+            ui.label("Z");
+            ui.add_sized([52.0, 20.0], egui::TextEdit::singleline(&mut text.z));
+        }
+    });
+}
+
+fn note(ui: &mut egui::Ui, t: &Tokens, text: &str) {
+    ui.label(RichText::new(text).small().color(t.text_faint));
+}
+
+fn inverse(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut c = std::mem::take(&mut st.cogo);
+    point_fields(app, ui, crate::tl!("From"), Slot::InverseA, &mut c, true, t);
+    point_fields(app, ui, crate::tl!("To"), Slot::InverseB, &mut c, true, t);
+    ui.checkbox(&mut c.inv_label, crate::tl!("Write the bearing and distance on the leg"));
+    ui.add_space(6.0);
+    let points = c.inv_a.value().zip(c.inv_b.value());
+    if ui.add_enabled(has_doc(app) && points.is_some(), egui::Button::new(RichText::new(crate::tl!("Inverse")).strong())).clicked()
+        && let Some((a, b)) = points
+    {
+        let p = json!({ "points": [a, b], "label": c.inv_label });
+        c.inverse = run(app, st, "inverse", p, |v| crate::tf!("Length {length}", length = format!("{:.3}", v["length"].as_f64().unwrap_or(0.0))));
+    }
+    if let Some(leg) = c.inverse.as_ref().and_then(|v| v["legs"].get(0)) {
+        egui::Grid::new("xpress-inverse-result").num_columns(2).spacing([12.0, 2.0]).show(ui, |ui| {
+            let f = |k: &str, sign: bool| leg[k].as_f64().map_or_else(|| "–".to_string(), |v| if sign { format!("{v:+.3}") } else { format!("{v:.3}") });
+            grid_row(ui, crate::tl!("Bearing"), |ui| {
+                ui.label(RichText::new(leg["bearingText"].as_str().unwrap_or("")).monospace().strong());
+            });
+            for (label, key, sign) in [
+                (crate::tl!("Distance"), "distance", false),
+                ("ΔE", "dE", true),
+                ("ΔN", "dN", true),
+                ("ΔZ", "dZ", true),
+                (crate::tl!("Slope distance"), "slope", false),
+            ] {
+                grid_row(ui, label, |ui| {
+                    ui.label(RichText::new(f(key, sign)).monospace());
+                });
+            }
+            grid_row(ui, crate::tl!("Grade %"), |ui| {
+                ui.label(RichText::new(leg["grade"].as_f64().map_or_else(|| "–".into(), |g| format!("{g:+.2}"))).monospace());
+            });
+        });
+    }
+    note(ui, t, crate::tl!("Type INVERSE to pick a chain of points on the canvas, with the area of a closed figure."));
+    st.cogo = c;
+}
+
+fn sideshot(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut c = std::mem::take(&mut st.cogo);
+    point_fields(app, ui, crate::tl!("Occupied point"), Slot::ShotFrom, &mut c, true, t);
+    egui::Grid::new("xpress-sideshot").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+        grid_row(ui, crate::tl!("Bearing"), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut c.bearing).hint_text("070-12-30").desired_width(120.0));
+        });
+        grid_row(ui, crate::tl!("Distance"), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut c.distance).desired_width(120.0));
+        });
+        grid_row(ui, crate::tl!("Rise (ΔZ)"), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut c.dz).hint_text(crate::tl!("none")).desired_width(120.0));
+        });
+        grid_row(ui, crate::tl!("Name"), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(120.0));
+        });
+    });
+    ui.checkbox(&mut c.line, crate::tl!("Draw the line from the occupied point"));
+    ui.checkbox(&mut c.occupy, crate::tl!("Then occupy the new point (traverse)"));
+    ui.add_space(6.0);
+    let from = c.from.value();
+    let ready = from.is_some() && !c.bearing.trim().is_empty() && c.distance.trim().parse::<f64>().is_ok();
+    if ui.add_enabled(has_doc(app) && ready, egui::Button::new(RichText::new(crate::tl!("Set the point")).strong())).clicked()
+        && let Some(from) = from
+    {
+        let mut p = json!({ "from": from, "bearing": c.bearing.trim(), "distance": c.distance.trim().parse::<f64>().unwrap_or(0.0), "line": c.line });
+        if let Ok(dz) = c.dz.trim().parse::<f64>() {
+            p["dz"] = json!(dz);
+        }
+        if !c.name.trim().is_empty() {
+            p["name"] = json!(c.name.trim());
+        }
+        if let Some(v) = run(app, st, "sideshot", p, |v| format!("E {:.3}  N {:.3}", v["e"].as_f64().unwrap_or(0.0), v["n"].as_f64().unwrap_or(0.0))) {
+            if c.occupy {
+                c.from.set([v["e"].as_f64().unwrap_or(0.0), v["n"].as_f64().unwrap_or(0.0), v["z"].as_f64().unwrap_or(f64::NAN)]);
+                c.bearing.clear();
+                c.distance.clear();
+            }
+            c.name = next_name(&c.name);
+        }
+    }
+    note(ui, t, crate::tl!("Bearings: 070-12-30, 070°12'30\", 70 12 30, N45-30E or decimal degrees. Type SIDESHOT to set points from the command line."));
+    st.cogo = c;
+}
+
+/// The name after `name`: P7 → P8, 12 → 13 (empty stays empty).
+fn next_name(name: &str) -> String {
+    let digits = name.chars().rev().take_while(char::is_ascii_digit).count();
+    let (head, tail) = name.split_at(name.len() - digits);
+    match tail.parse::<u64>() {
+        Ok(n) => format!("{head}{}", n + 1),
+        Err(_) => name.to_string(),
+    }
+}
+
+fn intersect(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut c = std::mem::take(&mut st.cogo);
+    for (slot, label) in [(Slot::IntersectA, crate::tl!("From A")), (Slot::IntersectB, crate::tl!("From B"))] {
+        point_fields(app, ui, label, slot, &mut c, false, t);
+        let (by, value) = if slot == Slot::IntersectA { (&mut c.by_a, &mut c.value_a) } else { (&mut c.by_b, &mut c.value_b) };
+        ui.horizontal(|ui| {
+            ui.radio_value(by, By::Bearing, crate::tl!("Bearing"));
+            ui.radio_value(by, By::Distance, crate::tl!("Distance"));
+            ui.add(egui::TextEdit::singleline(value).desired_width(100.0).hint_text(if *by == By::Bearing { "070-12-30" } else { "25.000" }));
+        });
+        ui.add_space(4.0);
+    }
+    let ready = c.int_a.value().is_some() && c.int_b.value().is_some() && !c.value_a.trim().is_empty() && !c.value_b.trim().is_empty();
+    if ui.add_enabled(has_doc(app) && ready, egui::Button::new(RichText::new(crate::tl!("Compute the intersection")).strong())).clicked() {
+        let mut p = json!({ "a": c.int_a.value(), "b": c.int_b.value() });
+        for (by, value, b, d) in [(c.by_a, &c.value_a, "bearingA", "distanceA"), (c.by_b, &c.value_b, "bearingB", "distanceB")] {
+            match by {
+                By::Bearing => p[b] = json!(value.trim()),
+                By::Distance => p[d] = json!(value.trim().parse::<f64>().unwrap_or(f64::NAN)),
+            }
+        }
+        if let Some(v) = run(app, st, "cogointersect", p, |v| crate::tf!("{n} points", n = v["points"].as_array().map_or(0, Vec::len).to_string())) {
+            c.found = serde_json::from_value(v["points"].clone()).unwrap_or_default();
+        }
+    }
+    for q in &c.found {
+        ui.label(RichText::new(format!("E {:.3}  N {:.3}", q[0], q[1])).monospace());
+    }
+    note(ui, t, crate::tl!("A bearing and a distance, or two distances, can meet twice: both points are drawn."));
+    st.cogo = c;
+}
+
+fn traverse_params(c: &Cogo) -> Result<Value, String> {
+    let start = c.start.value().ok_or_else(|| crate::tl!("Give the start station's E and N").to_string())?;
+    let key = if c.angles { "angle" } else { "bearing" };
+    let legs: Vec<Value> = c
+        .legs
+        .iter()
+        .filter(|l| !(l.angle.trim().is_empty() && l.distance.trim().is_empty()))
+        .map(|l| {
+            let mut leg = json!({ "name": l.to.trim(), "distance": l.distance.trim() });
+            leg[key] = json!(l.angle.trim());
+            leg
+        })
+        .collect();
+    let method = ["bowditch", "transit", "none"][c.method.min(2)];
+    let mut p = json!({
+        "start": start,
+        "startName": c.start_name.trim(),
+        "legs": legs,
+        "observed": if c.angles { "angles" } else { "bearings" },
+        "method": method,
+        "scale": c.scale,
+        "dotted": c.dotted,
+    });
+    if c.angles {
+        p["backsight"] = if c.backsight_point { c.ro.value().ok_or_else(|| crate::tl!("Give the reference object's E and N").to_string())? } else { json!(c.backsight.trim()) };
+        if !c.closing_angle.trim().is_empty() {
+            p["closingAngle"] = json!(c.closing_angle.trim());
+        }
+        if !c.closing_bearing.trim().is_empty() {
+            p["closingBearing"] = json!(c.closing_bearing.trim());
+        }
+    }
+    p["close"] = match c.ends {
+        Ends::Loop => json!("loop"),
+        Ends::Open => json!("open"),
+        Ends::OnPoint => c.end.value().ok_or_else(|| crate::tl!("Give the end station's E and N").to_string())?,
+    };
+    Ok(p)
+}
+
+/// Legs pasted one to a line: `name, angle, distance` or `angle, distance` (commas, tabs or semicolons).
+fn paste_legs(text: &str) -> Vec<LegText> {
+    text.lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split([',', '\t', ';']).map(str::trim).filter(|p| !p.is_empty()).collect();
+            match parts.as_slice() {
+                [angle, distance] => Some(LegText { to: String::new(), angle: (*angle).into(), distance: (*distance).into() }),
+                [to, angle, distance, ..] => Some(LegText { to: (*to).into(), angle: (*angle).into(), distance: (*distance).into() }),
+                _ => None,
+            }
+        })
+        .filter(|l| l.distance.parse::<f64>().is_ok())
+        .enumerate()
+        .map(|(i, mut l)| {
+            if l.to.is_empty() {
+                l.to = format!("T{}", i + 1);
+            }
+            l
+        })
+        .collect()
+}
+
+fn traverse(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut c = std::mem::take(&mut st.cogo);
+    point_fields(app, ui, crate::tl!("Start station"), Slot::TraverseStart, &mut c, false, t);
+    ui.horizontal(|ui| {
+        ui.label(crate::tl!("Name"));
+        ui.add(egui::TextEdit::singleline(&mut c.start_name).desired_width(60.0));
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.radio_value(&mut c.angles, true, crate::tl!("Observed angles"));
+        ui.radio_value(&mut c.angles, false, crate::tl!("Bearings"));
+    });
+    if c.angles {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(crate::tl!("Backsight")).color(t.text_dim));
+            ui.radio_value(&mut c.backsight_point, false, crate::tl!("Bearing"));
+            ui.radio_value(&mut c.backsight_point, true, crate::tl!("Reference object"));
+        });
+        if c.backsight_point {
+            point_fields(app, ui, crate::tl!("Reference object"), Slot::TraverseBacksight, &mut c, false, t);
+        } else {
+            ui.horizontal(|ui| {
+                ui.add_sized([110.0, 20.0], egui::TextEdit::singleline(&mut c.backsight).hint_text("000-00-00"));
+                ui.label(RichText::new(crate::tl!("start → RO")).small().color(t.text_faint));
+            });
+        }
+        note(ui, t, crate::tl!("Angles are clockwise from the backsight to the next station, at the station each leg leaves."));
+    }
+    ui.add_space(4.0);
+    let mut remove = None;
+    egui::Grid::new("xpress-traverse-legs").num_columns(4).spacing([6.0, 3.0]).striped(true).show(ui, |ui| {
+        ui.label(RichText::new(crate::tl!("To")).small().color(t.text_dim));
+        ui.label(RichText::new(if c.angles { crate::tl!("Angle") } else { crate::tl!("Bearing") }).small().color(t.text_dim));
+        ui.label(RichText::new(crate::tl!("Distance")).small().color(t.text_dim));
+        ui.label("");
+        ui.end_row();
+        for (i, l) in c.legs.iter_mut().enumerate() {
+            ui.add_sized([44.0, 20.0], egui::TextEdit::singleline(&mut l.to));
+            ui.add_sized([100.0, 20.0], egui::TextEdit::singleline(&mut l.angle).hint_text("090-00-00"));
+            ui.add_sized([76.0, 20.0], egui::TextEdit::singleline(&mut l.distance));
+            if ui.small_button("×").on_hover_text(crate::tl!("Remove the leg")).clicked() {
+                remove = Some(i);
+            }
+            ui.end_row();
+        }
+    });
+    if let Some(i) = remove {
+        c.legs.remove(i);
+    }
+    ui.horizontal(|ui| {
+        if ui.small_button(crate::tl!("Add a leg")).clicked() {
+            let n = c.legs.len() + 1;
+            c.legs.push(LegText { to: format!("T{n}"), angle: String::new(), distance: String::new() });
+        }
+        if ui.small_button(crate::tl!("Clear")).clicked() {
+            c.legs.clear();
+            c.solved = None;
+        }
+    });
+    egui::CollapsingHeader::new(crate::tl!("Paste legs")).id_salt("xpress-traverse-paste").show(ui, |ui| {
+        ui.add(egui::TextEdit::multiline(&mut c.pasted).hint_text("T1, 090-00-00, 100.000").desired_rows(4).desired_width(f32::INFINITY));
+        if ui.small_button(crate::tl!("Use these legs")).clicked() {
+            let legs = paste_legs(&c.pasted);
+            if !legs.is_empty() {
+                c.legs = legs;
+            }
+        }
+    });
+    ui.add_space(4.0);
+    ui.label(RichText::new(crate::tl!("Closes")).color(t.text_dim));
+    ui.horizontal_wrapped(|ui| {
+        ui.radio_value(&mut c.ends, Ends::Loop, crate::tl!("On the start"));
+        ui.radio_value(&mut c.ends, Ends::OnPoint, crate::tl!("On a known station"));
+        ui.radio_value(&mut c.ends, Ends::Open, crate::tl!("Open traverse"));
+    });
+    if c.ends == Ends::OnPoint {
+        point_fields(app, ui, crate::tl!("End station"), Slot::TraverseEnd, &mut c, false, t);
+    }
+    egui::Grid::new("xpress-traverse-options").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+        if c.angles && c.ends != Ends::Open {
+            grid_row(ui, crate::tl!("Closing angle"), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut c.closing_angle).hint_text(crate::tl!("optional")).desired_width(110.0));
+            });
+            if c.ends == Ends::OnPoint {
+                grid_row(ui, crate::tl!("Closing bearing"), |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut c.closing_bearing).hint_text(crate::tl!("known")).desired_width(110.0));
+                });
+            }
+        }
+        grid_row(ui, crate::tl!("Adjustment"), |ui| {
+            let names = [crate::tl!("Bowditch"), crate::tl!("Transit"), crate::tl!("None")];
+            egui::ComboBox::from_id_salt("xpress-traverse-method").selected_text(names[c.method.min(2)]).show_ui(ui, |ui| {
+                for (i, n) in names.iter().enumerate() {
+                    ui.selectable_value(&mut c.method, i, *n);
+                }
+            });
+        });
+        grid_row(ui, crate::tl!("Scale factor"), |ui| {
+            ui.add(egui::DragValue::new(&mut c.scale).speed(0.00001).range(0.5..=2.0).max_decimals(8));
+        });
+        grid_row(ui, crate::tl!("DDD.MMSS"), |ui| {
+            ui.checkbox(&mut c.dotted, "").on_hover_text(crate::tl!("Read 70.1230 as 70°12'30\" (as total stations export)"));
+        });
+    });
+    ui.add_space(6.0);
+    if ui.add_enabled(has_doc(app), egui::Button::new(RichText::new(crate::tl!("Compute and draw")).strong())).clicked() {
+        match traverse_params(&c) {
+            Ok(p) => {
+                c.solved = run(app, st, "traverse", p, |v| match v["linear"]["precision"].as_f64() {
+                    Some(r) => crate::tf!("Precision 1 in {r}", r = format!("{r:.0}")),
+                    None => crate::tl!("Computed").to_string(),
+                });
+            }
+            Err(e) => st.said = Some((false, e)),
+        }
+    }
+    if let Some(v) = &c.solved {
+        ui.add_space(4.0);
+        if let Some(a) = v["angularMisclosure"].as_f64() {
+            ui.label(RichText::new(crate::tf!("Angular misclosure {a}\"", a = format!("{:+.1}", a * 3600.0))).monospace());
+        }
+        if let Some(l) = v["linear"].as_object() {
+            let f = |k: &str| l.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            ui.label(RichText::new(format!("ΔE {:+.3}  ΔN {:+.3}  {:.3}", f("dE"), f("dN"), f("total"))).monospace());
+        }
+        if let Some(a) = v["area"].as_f64() {
+            ui.label(RichText::new(crate::tf!("Area {a}", a = format!("{a:.3}"))).monospace());
+        }
+        egui::Grid::new("xpress-traverse-stations").num_columns(3).spacing([10.0, 2.0]).striped(true).show(ui, |ui| {
+            for s in v["stations"].as_array().into_iter().flatten() {
+                ui.label(s["name"].as_str().unwrap_or(""));
+                ui.label(RichText::new(format!("{:.3}", s["e"].as_f64().unwrap_or(0.0))).monospace());
+                ui.label(RichText::new(format!("{:.3}", s["n"].as_f64().unwrap_or(0.0))).monospace());
+                ui.end_row();
+            }
+        });
+    }
+    st.cogo = c;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pasted_legs_and_next_names() {
+        let legs = paste_legs("T1, 090-00-00, 100.000\n270 00 00\t50\nheader, x, y\n");
+        assert_eq!(legs.len(), 2);
+        assert_eq!((legs[0].to.as_str(), legs[0].angle.as_str()), ("T1", "090-00-00"));
+        assert_eq!((legs[1].to.as_str(), legs[1].distance.as_str()), ("T2", "50"));
+        assert_eq!(next_name("P7"), "P8");
+        assert_eq!(next_name("SGA 12"), "SGA 13");
+        assert_eq!(next_name(""), "");
     }
 }

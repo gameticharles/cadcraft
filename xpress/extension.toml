@@ -29,7 +29,7 @@ new = "rstar = { version = \"0.13\", default-features = false }\n# CAD Studio: t
 [[text]]
 file = "crates/engine/src/file_access/commands.rs"
 old = "pub const NO_FILES: &[&str] = &[\n"
-new = "pub const NO_FILES: &[&str] = &[\n    // CAD Studio: Xpress Survey's tools read and draw in the drawing only (crates/engine/src/cmd/xpress.rs NO_FILES).\n    \"contours\",\n    \"surface.info\",\n    \"spotheights\",\n    \"gridheights\",\n    \"volumes\",\n    \"profile\",\n    \"xsections\",\n"
+new = "pub const NO_FILES: &[&str] = &[\n    // CAD Studio: Xpress Survey's tools read and draw in the drawing only (crates/engine/src/cmd/xpress.rs NO_FILES).\n    \"contours\",\n    \"surface.info\",\n    \"spotheights\",\n    \"gridheights\",\n    \"volumes\",\n    \"profile\",\n    \"xsections\",\n    \"inverse\",\n    \"sideshot\",\n    \"cogointersect\",\n    \"traverse\",\n    \"xpress.pickpoint\",\n"
 
 # ---------------------------------------------------------------------------------------------------- menus
 
@@ -170,6 +170,66 @@ text = """
 	Compute volumes	计算土方量
 	Cross Sections	横断面
 	Cross Sections...	横断面...
+	COGO	坐标几何
+	Inverse	反算
+	Point by Bearing and Distance	按方位角和距离定点
+	Intersection...	交会...
+	Traverse Adjustment...	导线平差...
+	Pick a Point for the Panel	为面板拾取点
+	Bearing and Distance	方位角和距离
+	Traverse	导线
+	Pick	拾取
+	Picking…	正在拾取…
+	Pick the point in the drawing (snaps apply)	在图中拾取点（可用捕捉）
+	Write the bearing and distance on the leg	在边上标注方位角和距离
+	Bearing	方位角
+	Slope distance	斜距
+	Type INVERSE to pick a chain of points on the canvas, with the area of a closed figure.	输入 INVERSE 可在画布上连续拾取点，闭合图形还给出面积。
+	Occupied point	测站点
+	Rise (ΔZ)	高差 (ΔZ)
+	Draw the line from the occupied point	绘制自测站点的连线
+	Then occupy the new point (traverse)	然后迁站到新点（导线）
+	Set the point	定点
+	Bearings: 070-12-30, 070°12'30", 70 12 30, N45-30E or decimal degrees. Type SIDESHOT to set points from the command line.	方位角：070-12-30、070°12'30"、70 12 30、N45-30E 或十进制度。输入 SIDESHOT 可在命令行定点。
+	From A	自 A 点
+	From B	自 B 点
+	{n} points	{n} 个点
+	A bearing and a distance, or two distances, can meet twice: both points are drawn.	方位角与距离交会或距离交会可能有两个解：两点都会绘出。
+	Start station	起始站
+	Observed angles	观测角
+	Bearings	方位角
+	Backsight	后视
+	Reference object	后视参考点
+	start → RO	起始站 → 后视点
+	Angles are clockwise from the backsight to the next station, at the station each leg leaves.	角度为各边起点处由后视顺时针量至前视站的角。
+	Remove the leg	删除此边
+	Add a leg	添加一条边
+	Paste legs	粘贴边
+	Use these legs	使用这些边
+	Closes	闭合于
+	On the start	起始站
+	On a known station	已知站
+	Open traverse	支导线
+	Compute the intersection	计算交会点
+	End station	终止站
+	Closing angle	闭合角
+	Closing bearing	闭合方位角
+	optional	可选
+	known	已知
+	Adjustment	平差
+	Bowditch	罗盘法则 (Bowditch)
+	Transit	经纬仪法则
+	Scale factor	比例因子
+	Read 70.1230 as 70°12'30" (as total stations export)	将 70.1230 读作 70°12'30"（全站仪导出格式）
+	Compute and draw	计算并绘制
+	Precision 1 in {r}	精度 1/{r}
+	Computed	已计算
+	Angular misclosure {a}"	角度闭合差 {a}"
+	Area {a}	面积 {a}
+	Length {length}	长度 {length}
+	Give the start station's E and N	请输入起始站的 E 和 N
+	Give the reference object's E and N	请输入后视参考点的 E 和 N
+	Give the end station's E and N	请输入终止站的 E 和 N
 	Cross at each point	每点画十字
 	Cut {cut}, fill {fill}	挖方 {cut}，填方 {fill}
 	Decimals	小数位数

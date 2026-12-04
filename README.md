@@ -68,6 +68,11 @@ CAD Studio's survey and GIS tools are ours, not CADCraft's, and ride on every CA
   keeps every version CADCraft locked.
 - A change in an API we use fails the compile, so a release never ships with a broken tool.
 
+The tools so far (Survey menu, and the Xpress Survey panel from the toolbar's grid icon):
+
+- Terrain: CONTOURS, SURFACE.INFO, SPOTHEIGHTS, GRIDHEIGHTS, VOLUMES (CUTFILL), PROFILE, XSECTIONS.
+- COGO: INVERSE, SIDESHOT, COGOINTERSECT, TRAVERSE (adjustment by Bowditch or transit).
+
 When CADCraft ships its planned plug-in API (Rust compiled to WebAssembly), the tools can move to it and the
 hooks go.
 

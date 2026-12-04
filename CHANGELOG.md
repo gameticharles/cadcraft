@@ -36,6 +36,34 @@
     C-SECT-*, with the section lines and chainages on the plan.
 - The panel opens as a tab beside Properties, so it has the column's height. Tools that take a picked line
   read the whole drawing (or layers), since picking selects the line.
+- Phase 3, COGO (Survey ▸ COGO, and the panel's COGO tools). Bearings are whole-circle grid bearings from grid
+  north, printed as Ghanaian plans print them (`070°12'30"`). They can be typed as `070-12-30`, `070°12'30"`,
+  `70 12 30`, `N45-30E`, decimal degrees, or DDD.MMSS when asked.
+  - INVERSE (INV): the bearing, distance, ΔE, ΔN, ΔZ, slope distance and grade between points. On the command
+    line it picks a chain of points with snaps, showing the bearing and distance live at the cursor. Close gives
+    the perimeter and area, and Label writes the bearing above each leg and the distance below.
+  - SIDESHOT (BD): a point at a bearing and distance from an occupied point, with the line to it, on C-COGO-*.
+    It has an optional rise and name. On the command line it keeps setting points from the same station, and
+    Move occupies the last one (a traverse).
+  - COGOINTERSECT (XINT): bearing–bearing, bearing–distance and distance–distance intersections from two known
+    points, with both answers when there are two, or the one nearest a given point.
+  - TRAVERSE (XTRAV): a traverse from a known station, from observed angles (clockwise from the backsight,
+    whose bearing is given or read from a reference object's coordinates) or from bearings, closing on its start,
+    on a known station, or open.
+    - When a closing angle onto a known bearing is given, the angular misclosure is shared equally among the
+      angles.
+    - Departures and latitudes give the linear misclosure and its precision (1 in N).
+    - The misclosure is adjusted by Bowditch's rule or the transit rule, or not at all, and an optional scale
+      factor takes ground distances to the grid.
+    - It draws the adjusted traverse (C-TRAV-*) with stations named and legs labelled as plans do, gives the
+      area of a loop, and writes the computation sheet as a report.
+    - On a five-station loop with 20" and 4 cm put in, the adjusted coordinates agree with an independent
+      computation to 0.012 mm.
+  - In the panel, each point has E, N (and Z) fields and a Pick button that takes the point from the canvas,
+    with snaps (XPRESS.PICKPOINT). The traverse form has a table of legs, and legs can also be pasted one to a
+    line.
+  - COGO lines, labels and reports, and points with no height, are never read into a surface. A point set with a
+    height is (xdata `pt:cogo`, as Xpress Survey's shots).
 
 ## v0.21.0-xs.1 (2026-12-04)
 
