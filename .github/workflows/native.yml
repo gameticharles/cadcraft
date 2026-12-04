@@ -1,0 +1,102 @@
+# One desktop build of CAD Studio (build.yml calls it for each target), packaged and uploaded as the run's
+# artifact native-<target>.
+name: Build CAD Studio for a desktop
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      os:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Faster code than CADCraft's own release profile (thin LTO, 16 codegen units), at the cost of a
+  # longer build. panic stays "unwind": CADCraft's catch_unwind guards depend on it.
+  CARGO_PROFILE_RELEASE_LTO: fat
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
+  TRUNK_VERSION: 0.21.14
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CRAFT_FONTS_REQUIRED: '1'
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: recipe
+      - id: src
+        uses: ./recipe/.github/actions/source
+        with:
+          tag: ${{ inputs.tag }}
+          fonts: 'true'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ inputs.os == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || inputs.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+          key: native-${{ inputs.target }}
+      - name: Linux libraries
+        if: inputs.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev libx11-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev libdbus-1-dev
+      - name: Build
+        working-directory: src
+        run: |
+          export CRAFT_FONTS_DIR="$GITHUB_WORKSPACE/craft-fonts"
+          # Flags go to the target only (CARGO_TARGET_<TRIPLE>_RUSTFLAGS), not to build scripts.
+          flags() { echo "CARGO_TARGET_$(echo "$1" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"; }
+          build() {
+            local t=$1 f=""
+            case "$t" in x86_64-*) f="-C target-cpu=x86-64-v2" ;; esac
+            case "$t" in *-windows-msvc) f="$f -C target-feature=+crt-static" ;; esac
+            env "$(flags "$t")=$f" cargo build --release --locked -p cadcraft --target "$t"
+          }
+          if [ "${{ inputs.os }}" = windows ]; then export CADCRAFT_REQUIRE_WINRES=1; fi
+          mkdir -p ../out
+          if [ "${{ inputs.os }}" = macos ]; then
+            build aarch64-apple-darwin
+            build x86_64-apple-darwin
+            lipo -create -output ../out/cadcraft target/aarch64-apple-darwin/release/cadcraft target/x86_64-apple-darwin/release/cadcraft
+            lipo -info ../out/cadcraft
+          elif [ "${{ inputs.os }}" = windows ]; then
+            build "${{ inputs.target }}"
+            cp "target/${{ inputs.target }}/release/cadcraft.exe" ../out/
+          else
+            build "${{ inputs.target }}"
+            cp "target/${{ inputs.target }}/release/cadcraft" ../out/
+          fi
+      - name: Package
+        run: |
+          name="cad-studio-${{ steps.src.outputs.version }}-${{ inputs.target }}"
+          mkdir -p "pkg/$name"
+          cp out/* "pkg/$name/"
+          for f in LICENSE-MIT LICENSE-APACHE NOTICE ATTRIBUTION.md XPRESS-MODIFICATIONS.txt; do cp "src/$f" "pkg/$name/"; done
+          # craft-fonts' licences for the fonts this build embeds, as CADCraft's packages carry them.
+          for f in craft-fonts/fonts/*/OFL.txt; do cp "$f" "pkg/$name/OFL-$(basename "$(dirname "$f")").txt"; done
+          cd pkg
+          if [ "${{ inputs.os }}" = windows ]; then 7z a -tzip -mx=9 "$name.zip" "$name" > /dev/null; else tar -czf "$name.tar.gz" "$name"; fi
+          ls -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ inputs.target }}
+          path: pkg/cad-studio-*
+          if-no-files-found: error

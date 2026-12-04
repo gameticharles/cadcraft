@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Releases no longer wait for macOS. GitHub's macOS runners are often slow to come, or the job is cancelled for
+  lack of capacity. Now the release is published once the web build and the Linux and Windows builds are done,
+  and the macOS download (still one universal app) joins it when its build finishes. Its line is added to
+  SHA256SUMS.txt then. The desktop build is now its own workflow (`native.yml`), called for each target. A build
+  given its own number runs alongside another build of the same CADCraft tag instead of queueing behind it.
 - Field code libraries (Survey ▸ Points ▸ Field Code Library…, and the Field to Finish panel's Code library):
   - CODELIBRARY (F2FLIBRARY, XCODES) reads Trimble feature libraries (.fxl, Trimble Business Center and Access:
     point, line and polygon features with their layers, colours, whether they go into surfaces, and the

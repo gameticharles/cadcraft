@@ -34,8 +34,10 @@ on:
 permissions:
   contents: write
 
+# Builds of one CADCraft tag with no build number wait for each other (each takes the next number); a build given
+# its own number runs at once.
 concurrency:
-  group: build-${{ inputs.tag }}
+  group: build-${{ inputs.tag }}-${{ inputs.build }}
   cancel-in-progress: false
 
 env:
@@ -121,82 +123,29 @@ jobs:
       matrix:
         include:
           # Ubuntu 22.04: glibc 2.35, so the binary runs on most current distributions.
-          - { os: linux, target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04, cpu: x86-64-v2 }
+          - { os: linux, target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04 }
           - { os: linux, target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04-arm }
-          - { os: windows, target: x86_64-pc-windows-msvc, runner: windows-latest, cpu: x86-64-v2 }
+          - { os: windows, target: x86_64-pc-windows-msvc, runner: windows-latest }
           - { os: windows, target: aarch64-pc-windows-msvc, runner: windows-11-arm }
-          - { os: macos, target: universal-apple-darwin, runner: macos-latest }
-    runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        shell: bash
-    env:
-      CRAFT_FONTS_REQUIRED: '1'
-      MACOSX_DEPLOYMENT_TARGET: '11.0'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: recipe
-      - id: src
-        uses: ./recipe/.github/actions/source
-        with:
-          tag: ${{ inputs.tag }}
-          fonts: 'true'
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.os == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src
-          key: native-${{ matrix.target }}
-      - name: Linux libraries
-        if: matrix.os == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev libx11-dev \
-            libxrandr-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev libdbus-1-dev
-      - name: Build
-        working-directory: src
-        run: |
-          export CRAFT_FONTS_DIR="$GITHUB_WORKSPACE/craft-fonts"
-          # Flags go to the target only (CARGO_TARGET_<TRIPLE>_RUSTFLAGS), not to build scripts.
-          flags() { echo "CARGO_TARGET_$(echo "$1" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"; }
-          build() {
-            local t=$1 f=""
-            case "$t" in x86_64-*) f="-C target-cpu=x86-64-v2" ;; esac
-            case "$t" in *-windows-msvc) f="$f -C target-feature=+crt-static" ;; esac
-            env "$(flags "$t")=$f" cargo build --release --locked -p cadcraft --target "$t"
-          }
-          if [ "${{ matrix.os }}" = windows ]; then export CADCRAFT_REQUIRE_WINRES=1; fi
-          mkdir -p ../out
-          if [ "${{ matrix.os }}" = macos ]; then
-            build aarch64-apple-darwin
-            build x86_64-apple-darwin
-            lipo -create -output ../out/cadcraft target/aarch64-apple-darwin/release/cadcraft target/x86_64-apple-darwin/release/cadcraft
-            lipo -info ../out/cadcraft
-          elif [ "${{ matrix.os }}" = windows ]; then
-            build "${{ matrix.target }}"
-            cp "target/${{ matrix.target }}/release/cadcraft.exe" ../out/
-          else
-            build "${{ matrix.target }}"
-            cp "target/${{ matrix.target }}/release/cadcraft" ../out/
-          fi
-      - name: Package
-        run: |
-          name="cad-studio-${{ steps.src.outputs.version }}-${{ matrix.target }}"
-          mkdir -p "pkg/$name"
-          cp out/* "pkg/$name/"
-          for f in LICENSE-MIT LICENSE-APACHE NOTICE ATTRIBUTION.md XPRESS-MODIFICATIONS.txt; do cp "src/$f" "pkg/$name/"; done
-          # craft-fonts' licences for the fonts this build embeds, as CADCraft's packages carry them.
-          for f in craft-fonts/fonts/*/OFL.txt; do cp "$f" "pkg/$name/OFL-$(basename "$(dirname "$f")").txt"; done
-          cd pkg
-          if [ "${{ matrix.os }}" = windows ]; then 7z a -tzip -mx=9 "$name.zip" "$name" > /dev/null; else tar -czf "$name.tar.gz" "$name"; fi
-          ls -l
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-${{ matrix.target }}
-          path: pkg/cad-studio-*
-          if-no-files-found: error
+    name: native (${{ matrix.os }}, ${{ matrix.target }})
+    uses: ./.github/workflows/native.yml
+    with:
+      tag: ${{ inputs.tag }}
+      os: ${{ matrix.os }}
+      target: ${{ matrix.target }}
+      runner: ${{ matrix.runner }}
+
+  # macOS on its own: GitHub's macOS runners are often slow to come (or cancelled for capacity), so the release
+  # doesn't wait for it; its download joins the release when it is built (macos-join).
+  macos:
+    needs: meta
+    name: native (macos, universal-apple-darwin)
+    uses: ./.github/workflows/native.yml
+    with:
+      tag: ${{ inputs.tag }}
+      os: macos
+      target: universal-apple-darwin
+      runner: macos-latest
 
   release:
     needs: [meta, web, native]
@@ -205,6 +154,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: assets
+          # Not the macOS build, which joins later (macos-join) even when it is already done.
+          pattern: '{web,native-*-linux-*,native-*-windows-*}'
           merge-multiple: true
       - name: Publish
         env:
@@ -221,9 +172,30 @@ jobs:
           CAD Studio for Xpress Survey: [CADCraft $TAG](https://github.com/storytold/cadcraft/releases/tag/$TAG) with Xpress Survey's colours and the name "CAD Studio", built by [xpress/transform.py](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/xpress/transform.py) at ${GITHUB_SHA:0:7}.
 
           - \`cadcraft-web-*.zip\`: the browser build, for Xpress Survey's \`/cadcraft/\`.
-          - \`cad-studio-*\`: the desktop program for Linux, Windows and macOS (universal). Not signed.
+          - \`cad-studio-*\`: the desktop program for Linux, Windows and macOS (universal). Not signed. The macOS one joins when its build is done, which can be later than the rest.
 
           MIT OR Apache-2.0, as CADCraft. Not affiliated with Autodesk, Inc.
           EOF
           gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "CAD Studio $RELEASE" --notes-file ../notes.md $DRAFT -- *
+
+  # The macOS download joins the published release, and SHA256SUMS.txt then lists it too.
+  macos-join:
+    needs: [meta, release, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-universal-apple-darwin
+          path: assets
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ needs.meta.outputs.release }}
+        run: |
+          cd assets
+          ls -l
+          gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS.txt --dir ../sums
+          { grep -v -- '-universal-apple-darwin' ../sums/SHA256SUMS.txt || true; sha256sum -- cad-studio-*; } > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber -- cad-studio-* SHA256SUMS.txt
