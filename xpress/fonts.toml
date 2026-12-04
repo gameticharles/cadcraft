@@ -14,8 +14,8 @@
 # Web: the Open picker offers font files too, so a user can add a font a drawing needs.
 [[text]]
 file = "apps/cadcraft-web/src/upload.rs"
-old = 'const ACCEPT: &str = ".dxf,.dwg,.shx";'
-new = 'const ACCEPT: &str = ".dxf,.dwg,.shx,.ttf,.otf,.ttc,.otc"; // CAD Studio: TrueType and OpenType fonts too'
+old = 'const ACCEPT: &str = ".dxf,.dwg,.pdf,.shx";'
+new = 'const ACCEPT: &str = ".dxf,.dwg,.pdf,.shx,.ttf,.otf,.ttc,.otc"; // CAD Studio: TrueType and OpenType fonts too'
 
 # Web: fonts (SHX, and now TrueType/OpenType) are taken out of what arrived before the drawings.
 [[text]]

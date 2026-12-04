@@ -30,6 +30,10 @@ exclude = [
   "crates/io/src/roundtrip.rs",          # round-trip reports for CADCraft's own corpus
   "crates/io/src/roundtrip/**",
   "apps/cadcraft/src/logging.rs",        # log file names
+  "apps/cadcraft/src/portable.rs",       # portable mode's CADCraftData folder (0.21.0)
+  "apps/cadcraft/src/env.rs",            # ... and the tests that check it
+  "apps/cadcraft/src/profile_root.rs",   # Nightly's profile folders, checked against stable's
+  "apps/cadcraft/src/single_instance.rs", # the running app's socket folder
   "apps/cadcraft-cli/**",                # the command-line tool, not shipped
   "xtask/**",
 ]
@@ -48,13 +52,13 @@ new = "Loading CAD Studio&hellip;"
 # Windows file properties; LegalCopyright keeps CADCraft's copyright line as it is.
 [[text]]
 file = "apps/cadcraft/build.rs"
-old = 'res.set("ProductName", "CADCraft")'
-new = 'res.set("ProductName", "CAD Studio")'
+old = '.set("ProductName", if nightly { "CADCraft Nightly" } else { "CADCraft" })'
+new = '.set("ProductName", if nightly { "CAD Studio Nightly" } else { "CAD Studio" })'
 
 [[text]]
 file = "apps/cadcraft/build.rs"
-old = '.set("FileDescription", "CADCraft computer-aided design")'
-new = '.set("FileDescription", "CAD Studio computer-aided design")'
+old = '.set("FileDescription", if nightly { "CADCraft Nightly computer-aided design" } else { "CADCraft computer-aided design" })'
+new = '.set("FileDescription", if nightly { "CAD Studio Nightly computer-aided design" } else { "CAD Studio computer-aided design" })'
 
 # Updates come with Xpress Survey, not from CADCraft's releases: the startup check is never turned
 # on, Help ▸ Check for Updates… is taken off the menu and the check does nothing if asked for.
@@ -65,8 +69,21 @@ new = "self.updates_rt.enabled = false; // CAD Studio: updates come with Xpress 
 
 [[text]]
 file = "crates/ui-egui/src/updates_ui.rs"
-old = "app.updates_rt.check_requested = true;"
-new = "app.updates_rt.check_requested = false; // CAD Studio: updates come with Xpress Survey"
+old = """
+pub fn check_now(app: &mut CadApp) {
+    app.updates_rt.check_requested = true;"""
+new = """
+pub fn check_now(app: &mut CadApp) {
+    app.updates_rt.check_requested = false; // CAD Studio: updates come with Xpress Survey"""
+
+[[text]]
+file = "crates/ui-egui/src/updates_ui.rs"
+old = """
+            app.updates_rt.result_echoed = false;
+            app.updates_rt.check_requested = true;"""
+new = """
+            app.updates_rt.result_echoed = false;
+            app.updates_rt.check_requested = false; // CAD Studio: updates come with Xpress Survey"""
 
 [[text]]
 file = "crates/ui-egui/src/menus.rs"
@@ -77,10 +94,10 @@ new = '("ui.updates.check", "Check for Updates…", &[], None)'
 # holding `old_end` is replaced by `new`, indented as `old_start` was.
 [about]
 file = "crates/ui-egui/src/dialogs.rs"
-old_start = 'ui.heading(crate::tl!("CADCraft"));'
+old_start = 'ui.heading(crate::os_window::drawn_name());'
 old_end = "Not affiliated with Autodesk, Inc."
 new = '''
-ui.heading(crate::tl!("CAD Studio"));
+ui.heading(crate::os_window::drawn_name());
 ui.label(crate::tf!("Version {version}", version = env!("CARGO_PKG_VERSION")));
 ui.label(crate::tl!("Computer-aided design and drafting for Xpress Survey."));
 ui.hyperlink_to("xpresssurveygh.com", "https://xpresssurveygh.com");
@@ -93,9 +110,10 @@ ui.label(RichText::new(crate::tl!("MIT OR Apache-2.0. Not affiliated with Autode
 '''
 
 # Sites that must show the new name once the transform has run; each must be found in its file.
+# The app's name in titles, the Start page and About comes from os_window.rs since 0.21.0.
 [[expect]]
-file = "crates/ui-egui/src/chrome.rs"
-text = 'crate::tl!("CAD Studio")'
+file = "crates/ui-egui/src/os_window.rs"
+text = 'LaunchIdentity::Stable => "CAD Studio",'
 
 [[expect]]
 file = "crates/ui-egui/src/chrome.rs"
@@ -113,9 +131,6 @@ text = '"CAD Studio Help"'
 file = "crates/ui-egui/src/dialogs.rs"
 text = 'crate::tl!("About CAD Studio")'
 
-[[expect]]
-file = "apps/cadcraft/src/main.rs"
-text = '.with_title("CAD Studio")'
 
 [[expect]]
 file = "apps/cadcraft-web/src/main.rs"

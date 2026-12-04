@@ -53,7 +53,7 @@ file = "crates/ui-egui/src/lib.rs"
 old = """
     /// Start a command as if typed (interactive when it has prompts).
     pub fn start(&mut self, name: &str) {
-        if menus::run_ui_command(self, name, &Value::Null).is_some() {"""
+        if clipboard::defer(self, name, None) {"""
 new = """
     /// CAD Studio: inside a job's page, a typed SAVE saves to the job and the commands for other files say they are not
     /// here (xpress/embed.toml). True when `name` was one of those.
@@ -85,7 +85,7 @@ new = """
         if self.embedded_typed(name) {
             return;
         }
-        if menus::run_ui_command(self, name, &Value::Null).is_some() {"""
+        if clipboard::defer(self, name, None) {"""
 
 [[text]]
 file = "crates/ui-egui/src/lib.rs"
@@ -103,13 +103,16 @@ new = """
 file = "crates/ui-egui/src/lib.rs"
 old = """
             } else {
+                self.canvas.shown = None;
                 chrome::start_page(self, ui);
             }"""
 new = """
             } else if embedded() {
                 // CAD Studio: the job's page sends its drawing; no Start page to choose another.
+                self.canvas.shown = None;
                 ui.centered_and_justified(|ui| ui.label(egui::RichText::new("Opening the job's drawing…").color(t.text_dim)));
             } else {
+                self.canvas.shown = None;
                 chrome::start_page(self, ui);
             }"""
 
