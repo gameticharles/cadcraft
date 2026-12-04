@@ -48,7 +48,8 @@ pub fn made_as(tags: &[RawTag], what: &str) -> bool {
 
 /// What the tools' drawings are called in their xdata: none of it is ground to read a surface from. (Xpress
 /// Survey's own shots carry `pt:<id>`, and are.)
-pub const DRAWN: &[&str] = &["contour", "spot", "grid", "volume", "profile", "section", "traverse:", "cogo:"];
+pub const DRAWN: &[&str] =
+    &["contour", "spot", "grid", "volume", "profile", "section", "traverse:", "cogo:", "f2f:", "lot@", "table:", "theme:", "book:", "bg:"];
 
 /// Whether the tools drew the object (any of [`DRAWN`]).
 pub fn drawn_by_tools(tags: &[RawTag]) -> bool {

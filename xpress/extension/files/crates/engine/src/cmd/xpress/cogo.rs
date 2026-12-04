@@ -222,7 +222,7 @@ fn set_point(s: &mut Session, from: [f64; 3], at: [f64; 3], name: Option<&str>, 
     Ok(())
 }
 
-fn angle_param(p: &Value, key: &str) -> Option<f64> {
+pub(super) fn angle_param(p: &Value, key: &str) -> Option<f64> {
     match p.get(key)? {
         Value::Number(n) => n.as_f64(),
         Value::String(t) => angle::parse(t, bool_or(p, "dotted", false)),

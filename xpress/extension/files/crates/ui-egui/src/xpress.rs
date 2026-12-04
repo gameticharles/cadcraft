@@ -12,6 +12,8 @@ use crate::CadApp;
 use crate::docking::Panel;
 use crate::theme::Tokens;
 
+mod fetch;
+
 /// Typed names that open the panel at a tool, rather than running it with its defaults.
 const TYPED: &[(&str, Tool)] = &[
     ("contours", Tool::Contours),
@@ -58,6 +60,22 @@ const TYPED: &[(&str, Tool)] = &[
     ("fieldtofinish", Tool::F2f),
     ("f2f", Tool::F2f),
     ("xf2f", Tool::F2f),
+    ("lotsplit", Tool::Lots),
+    ("lotdivide", Tool::Lots),
+    ("xlots", Tool::Lots),
+    ("surveytable", Tool::Tables),
+    ("xtable", Tool::Tables),
+    ("pointtable", Tool::Tables),
+    ("linetable", Tool::Tables),
+    ("thematic", Tool::Thematic),
+    ("xtheme", Tool::Thematic),
+    ("thematicmap", Tool::Thematic),
+    ("mapbook", Tool::MapBook),
+    ("xmapbook", Tool::MapBook),
+    ("sheets", Tool::MapBook),
+    ("backgroundmap", Tool::Background),
+    ("xbasemap", Tool::Background),
+    ("basemap", Tool::Background),
 ];
 
 /// Survey ▸ Xpress Survey Panel, the toolbar icon, and the tools typed on the command line open the panel.
@@ -102,12 +120,19 @@ enum Tool {
     Export,
     Attributes,
     F2f,
+    Lots,
+    Tables,
+    Thematic,
+    MapBook,
+    Background,
 }
 
 impl Tool {
     const TERRAIN: [Tool; 6] = [Tool::Contours, Tool::Spots, Tool::Grid, Tool::Volumes, Tool::Profile, Tool::Sections];
     const COGO: [Tool; 4] = [Tool::Inverse, Tool::Sideshot, Tool::Intersect, Tool::Traverse];
     const POINTS: [Tool; 1] = [Tool::F2f];
+    const PARCELS: [Tool; 2] = [Tool::Lots, Tool::Tables];
+    const MAPS: [Tool; 3] = [Tool::Thematic, Tool::MapBook, Tool::Background];
     const GIS: [Tool; 4] = [Tool::Crs, Tool::Import, Tool::Export, Tool::Attributes];
     fn label(self) -> &'static str {
         match self {
@@ -126,6 +151,11 @@ impl Tool {
             Tool::Export => crate::tl!("Export"),
             Tool::Attributes => crate::tl!("Attributes"),
             Tool::F2f => crate::tl!("Field to Finish"),
+            Tool::Lots => crate::tl!("Lot Split"),
+            Tool::Tables => crate::tl!("Tables"),
+            Tool::Thematic => crate::tl!("Thematic Map"),
+            Tool::MapBook => crate::tl!("Map Book"),
+            Tool::Background => crate::tl!("Background Map"),
         }
     }
 }
@@ -196,6 +226,7 @@ struct State {
     cogo: Cogo,
     gis: Gis,
     f2f: F2f,
+    plans: Plans,
     /// What the last run said.
     said: Option<(bool, String)>,
 }
@@ -239,6 +270,7 @@ impl Default for State {
             cogo: Cogo::default(),
             gis: Gis::default(),
             f2f: F2f::default(),
+            plans: Plans::default(),
             said: None,
         }
     }
@@ -255,10 +287,18 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
         st.tool = tool;
     }
     take_pick(app, &mut st.cogo);
+    poll_background(app, &mut st);
     let t = Tokens::get();
     ui.add_space(6.0);
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| {
-        for (group, tools) in [(crate::tl!("Terrain"), &Tool::TERRAIN[..]), (crate::tl!("COGO"), &Tool::COGO[..]), (crate::tl!("Points"), &Tool::POINTS[..]), (crate::tl!("GIS"), &Tool::GIS[..])] {
+        for (group, tools) in [
+            (crate::tl!("Terrain"), &Tool::TERRAIN[..]),
+            (crate::tl!("COGO"), &Tool::COGO[..]),
+            (crate::tl!("Points"), &Tool::POINTS[..]),
+            (crate::tl!("Parcels"), &Tool::PARCELS[..]),
+            (crate::tl!("GIS"), &Tool::GIS[..]),
+            (crate::tl!("Maps"), &Tool::MAPS[..]),
+        ] {
             ui.label(RichText::new(group).strong());
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
@@ -288,6 +328,11 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
             Tool::Export => export_tool(app, ui, &mut st, &t),
             Tool::Attributes => attributes_tool(app, ui, &mut st, &t),
             Tool::F2f => f2f_tool(app, ui, &mut st, &t),
+            Tool::Lots => lots_tool(app, ui, &mut st, &t),
+            Tool::Tables => tables_tool(app, ui, &mut st, &t),
+            Tool::Thematic => thematic_tool(app, ui, &mut st, &t),
+            Tool::MapBook => mapbook_tool(app, ui, &mut st, &t),
+            Tool::Background => background_tool(app, ui, &mut st, &t),
         }
         if let Some((ok, said)) = &st.said {
             ui.add_space(4.0);
@@ -1847,6 +1892,521 @@ fn f2f_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
     }
     note(ui, t, crate::tl!("A rerun replaces what the last one drew. Breakline layers' lines are 3D polylines, which Contours and Volumes keep as edges."));
     st.f2f = f;
+}
+
+// ---------------------------------------------------------------------------------------------------- parcels and maps
+
+#[derive(Clone, Debug)]
+struct Plans {
+    // Lot split
+    parcel: Option<String>,
+    by_areas: bool,
+    parts: u32,
+    areas: String,
+    hinge: bool,
+    bearing: String,
+    hinge_e: String,
+    hinge_n: String,
+    from_end: bool,
+    prefix: String,
+    first: String,
+    // Tables
+    table: usize,
+    decimals: u32,
+    name_corners: bool,
+    corner_prefix: String,
+    // Thematic maps
+    field: String,
+    method: usize,
+    classes: u32,
+    fill: bool,
+    transparency: f64,
+    legend: bool,
+    shown: Option<Value>,
+    // Map books
+    book_area: Option<String>,
+    scale: f64,
+    paper: usize,
+    landscape: bool,
+    overlap: f64,
+    sheet_prefix: String,
+    // Background maps
+    source: usize,
+    own_url: String,
+    own_credit: String,
+    detail: usize,
+}
+
+impl Default for Plans {
+    fn default() -> Self {
+        Self {
+            parcel: None,
+            by_areas: false,
+            parts: 2,
+            areas: String::new(),
+            hinge: false,
+            bearing: String::new(),
+            hinge_e: String::new(),
+            hinge_n: String::new(),
+            from_end: false,
+            prefix: "Lot ".into(),
+            first: "1".into(),
+            table: 0,
+            decimals: 3,
+            name_corners: true,
+            corner_prefix: "P".into(),
+            field: String::new(),
+            method: 0,
+            classes: 5,
+            fill: true,
+            transparency: 50.0,
+            legend: true,
+            shown: None,
+            book_area: None,
+            scale: 500.0,
+            paper: 3,
+            landscape: true,
+            overlap: 5.0,
+            sheet_prefix: "Sheet ".into(),
+            source: 0,
+            own_url: String::new(),
+            own_credit: String::new(),
+            detail: 1,
+        }
+    }
+}
+
+fn units_combo(ui: &mut egui::Ui, salt: &str, units: &mut Units) {
+    let names = [crate::tl!("Drawing units"), crate::tl!("Metres"), crate::tl!("Gold Coast feet, heights in metres")];
+    let at = match units {
+        Units::Drawing => 0,
+        Units::Metres => 1,
+        Units::GhanaFeet => 2,
+    };
+    egui::ComboBox::from_id_salt(salt).selected_text(names[at]).truncate().width((ui.available_width() - 8.0).clamp(120.0, 240.0)).show_ui(ui, |ui| {
+        ui.selectable_value(units, Units::Drawing, names[0]);
+        ui.selectable_value(units, Units::Metres, names[1]);
+        ui.selectable_value(units, Units::GhanaFeet, names[2]);
+    });
+}
+
+/// Numbers in a list typed with commas, semicolons or spaces.
+fn number_list(text: &str) -> Result<Vec<f64>, String> {
+    text.split([',', ';', ' ', '\t', '\n']).map(str::trim).filter(|v| !v.is_empty()).map(|v| v.parse::<f64>().map_err(|_| crate::tf!("{v} is not a number", v = v.to_string()))).collect()
+}
+
+fn lots_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut l = std::mem::take(&mut st.plans);
+    note(
+        ui,
+        t,
+        crate::tl!("Cuts a closed parcel into lots: equal lots, or lots of the areas given with the rest of the parcel the last. The cuts run on one bearing, square to the longest side unless one is given, or swing from a corner."),
+    );
+    picked_line(app, ui, crate::tl!("Parcel"), &mut l.parcel, t);
+    egui::Grid::new("xpress-lots").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+        grid_row(ui, crate::tl!("Lots"), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.radio_value(&mut l.by_areas, false, crate::tl!("Equal"));
+                ui.radio_value(&mut l.by_areas, true, crate::tl!("By area"));
+            });
+        });
+        if l.by_areas {
+            grid_row(ui, crate::tl!("Areas"), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut l.areas).hint_text("450, 450, 600").desired_width((ui.available_width() - 4.0).clamp(100.0, 220.0)));
+            });
+        } else {
+            grid_row(ui, crate::tl!("How many"), |ui| {
+                ui.add(egui::DragValue::new(&mut l.parts).range(2..=200));
+            });
+        }
+        grid_row(ui, crate::tl!("Cuts"), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.radio_value(&mut l.hinge, false, crate::tl!("On a bearing"));
+                ui.radio_value(&mut l.hinge, true, crate::tl!("From a corner"));
+            });
+        });
+        if l.hinge {
+            grid_row(ui, crate::tl!("Corner E, N"), |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut l.hinge_e).hint_text("E").desired_width(90.0));
+                    ui.add(egui::TextEdit::singleline(&mut l.hinge_n).hint_text("N").desired_width(90.0));
+                });
+            });
+        } else {
+            grid_row(ui, crate::tl!("Bearing"), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut l.bearing).hint_text(crate::tl!("square to the longest side")).desired_width((ui.available_width() - 4.0).clamp(100.0, 220.0)));
+            });
+        }
+        grid_row(ui, crate::tl!("Start"), |ui| {
+            ui.checkbox(&mut l.from_end, crate::tl!("From the other end"));
+        });
+        grid_row(ui, crate::tl!("Names"), |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut l.prefix).desired_width(60.0));
+                ui.add(egui::TextEdit::singleline(&mut l.first).desired_width(40.0));
+            });
+        });
+        grid_row(ui, crate::tl!("Units"), |ui| units_combo(ui, "xpress-lots-units", &mut st.units));
+    });
+    if l.by_areas && st.units != Units::Drawing {
+        note(ui, t, crate::tl!("Areas in square metres; the lots are labelled in m², hectares and acres."));
+    }
+    ui.add_space(6.0);
+    if ui.add_enabled(has_doc(app) && l.parcel.is_some(), egui::Button::new(RichText::new(crate::tl!("Split the parcel")).strong())).clicked() {
+        let mut q = json!({ "parcel": l.parcel, "fromEnd": l.from_end, "prefix": l.prefix, "names": l.first });
+        let mut ok = true;
+        if l.by_areas {
+            match number_list(&l.areas) {
+                Ok(a) if !a.is_empty() => q["areas"] = json!(a),
+                Ok(_) => {
+                    st.said = Some((false, crate::tl!("Give the lots' areas").to_string()));
+                    ok = false;
+                }
+                Err(e) => {
+                    st.said = Some((false, e));
+                    ok = false;
+                }
+            }
+        } else {
+            q["parts"] = json!(l.parts);
+        }
+        if l.hinge {
+            match (l.hinge_e.trim().parse::<f64>(), l.hinge_n.trim().parse::<f64>()) {
+                (Ok(e), Ok(n)) => q["hinge"] = json!([e, n]),
+                _ => {
+                    st.said = Some((false, crate::tl!("Give the corner's E and N").to_string()));
+                    ok = false;
+                }
+            }
+        } else if !l.bearing.trim().is_empty() {
+            q["bearing"] = json!(l.bearing.trim());
+        }
+        if let Some(u) = units(st) {
+            q["units"] = u;
+        }
+        if ok {
+            run(app, st, "lotsplit", q, |v| {
+                crate::tf!("{n} lots; the parcel is {a}", n = v["lots"].as_array().map_or(0, Vec::len).to_string(), a = format!("{:.2}", v["parcelArea"].as_f64().unwrap_or(0.0)))
+            });
+        }
+    }
+    note(ui, t, crate::tl!("A rerun on the same parcel replaces its lots."));
+    st.plans = l;
+}
+
+fn tables_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut l = std::mem::take(&mut st.plans);
+    note(ui, t, crate::tl!("Select the parcels, lines or points to list, then make the table. It is a drawing table, edited like any other, and placed right of what it lists."));
+    ui.horizontal_wrapped(|ui| {
+        ui.radio_value(&mut l.table, 0, crate::tl!("Coordinates"));
+        ui.radio_value(&mut l.table, 1, crate::tl!("Bearings and distances"));
+        ui.radio_value(&mut l.table, 2, crate::tl!("Attributes"));
+    });
+    egui::Grid::new("xpress-tables").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+        if l.table < 2 {
+            grid_row(ui, crate::tl!("Decimals"), |ui| {
+                ui.add(egui::DragValue::new(&mut l.decimals).range(0..=6));
+            });
+        }
+        if l.table == 0 {
+            grid_row(ui, crate::tl!("Corners"), |ui| {
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut l.name_corners, crate::tl!("Name them on the plan"));
+                    ui.add(egui::TextEdit::singleline(&mut l.corner_prefix).desired_width(40.0));
+                });
+            });
+        }
+    });
+    if l.table == 0 {
+        note(ui, t, crate::tl!("A point with a NAME attribute names the corner it stands on; the rest are numbered."));
+    }
+    let picked = app.session.selection().len();
+    ui.add_space(6.0);
+    if ui.add_enabled(has_doc(app) && picked > 0, egui::Button::new(RichText::new(crate::tl!("Make the table")).strong())).clicked() {
+        let kind = ["coordinates", "lines", "attributes"][l.table];
+        let q = json!({ "kind": kind, "decimals": l.decimals, "prefix": l.corner_prefix, "label": l.name_corners });
+        run(app, st, "surveytable", q, |v| crate::tf!("A table of {n} rows", n = v["rows"].to_string()));
+    }
+    if picked == 0 {
+        note(ui, t, crate::tl!("Nothing is selected."));
+    }
+    note(ui, t, crate::tl!("A rerun of the same kind replaces the table it made before."));
+    st.plans = l;
+}
+
+/// The attribute names objects in the drawing carry (XPRESSGIS xdata), and the measures worked out.
+fn attribute_fields(app: &CadApp) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Ok(d) = app.session.doc() {
+        for e in d.model.iter().take(50_000) {
+            let x = &e.common.xdata;
+            let Some(i) = x.iter().position(|t| t.code == 1001 && t.value == "XPRESSGIS") else { continue };
+            for (k, tag) in x[i + 1..].iter().take_while(|t| t.code != 1001).filter(|t| t.code == 1000).enumerate() {
+                if k % 2 == 0 && !out.iter().any(|f| f.eq_ignore_ascii_case(&tag.value)) {
+                    out.push(tag.value.clone());
+                }
+            }
+        }
+    }
+    out.sort_by_key(|f| f.to_lowercase());
+    for m in ["AREA", "LENGTH"] {
+        if !out.iter().any(|f| f.eq_ignore_ascii_case(m)) {
+            out.push(m.into());
+        }
+    }
+    out
+}
+
+fn hex_colour(h: &str) -> Option<egui::Color32> {
+    let h = h.strip_prefix('#')?;
+    let n = u32::from_str_radix(h, 16).ok()?;
+    Some(egui::Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
+}
+
+fn thematic_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut l = std::mem::take(&mut st.plans);
+    note(ui, t, crate::tl!("Colours the objects by one of their attributes, fills closed figures in the same colour, and draws a legend. Text values are categories; numbers are put in classes."));
+    let methods = [crate::tl!("Automatic"), crate::tl!("Categories"), crate::tl!("Equal intervals"), crate::tl!("Quantiles")];
+    egui::Grid::new("xpress-thematic").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+        grid_row(ui, crate::tl!("Attribute"), |ui| {
+            let shown = if l.field.is_empty() { crate::tl!("Choose…").to_string() } else { l.field.clone() };
+            egui::ComboBox::from_id_salt("xpress-thematic-field").selected_text(shown).truncate().width((ui.available_width() - 8.0).clamp(120.0, 240.0)).show_ui(ui, |ui| {
+                for f in attribute_fields(app) {
+                    let label = f.clone();
+                    ui.selectable_value(&mut l.field, f, label);
+                }
+            });
+        });
+        grid_row(ui, crate::tl!("Method"), |ui| {
+            egui::ComboBox::from_id_salt("xpress-thematic-method").selected_text(methods[l.method]).show_ui(ui, |ui| {
+                for (i, m) in methods.iter().enumerate() {
+                    ui.selectable_value(&mut l.method, i, *m);
+                }
+            });
+        });
+        if l.method != 1 {
+            grid_row(ui, crate::tl!("Classes"), |ui| {
+                ui.add(egui::DragValue::new(&mut l.classes).range(2..=12));
+            });
+        }
+        grid_row(ui, crate::tl!("Fill"), |ui| {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut l.fill, "");
+                ui.add_enabled(l.fill, egui::Slider::new(&mut l.transparency, 0.0..=90.0).suffix(crate::tl!("% clear")));
+            });
+        });
+        grid_row(ui, crate::tl!("Legend"), |ui| {
+            ui.checkbox(&mut l.legend, "");
+        });
+    });
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        if ui.add_enabled(has_doc(app) && !l.field.is_empty(), egui::Button::new(RichText::new(crate::tl!("Colour the map")).strong())).clicked() {
+            let mut q = json!({ "field": l.field, "fill": l.fill, "transparency": l.transparency, "legend": l.legend, "classes": l.classes });
+            if l.method > 0 {
+                q["method"] = json!(["", "categories", "equal", "quantile"][l.method]);
+            }
+            if let Some(v) = run(app, st, "thematic", q, |v| crate::tf!("{n} objects in {c} classes", n = v["mapped"].to_string(), c = v["classes"].as_array().map_or(0, Vec::len).to_string())) {
+                l.shown = Some(v["classes"].clone());
+            }
+        }
+        if ui.add_enabled(has_doc(app), egui::Button::new(crate::tl!("Take the map away"))).clicked() {
+            run(app, st, "thematic", json!({ "clear": true }), |v| crate::tf!("{n} objects have their own colours back", n = v["restored"].to_string()));
+            l.shown = None;
+        }
+    });
+    if let Some(classes) = l.shown.as_ref().and_then(Value::as_array) {
+        ui.add_space(4.0);
+        for c in classes {
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                // The class's own colour, as drawn: data, not the panel's.
+                ui.painter().rect_filled(r, 2.0, hex_colour(c["color"].as_str().unwrap_or("")).unwrap_or(t.text_faint));
+                ui.label(format!("{}  ({})", c["label"].as_str().unwrap_or(""), c["count"]));
+            });
+        }
+    }
+    note(ui, t, crate::tl!("Only selected objects are mapped when some are selected. The objects' own colours are kept and given back by a rerun or by Take the map away."));
+    st.plans = l;
+}
+
+fn mapbook_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut l = std::mem::take(&mut st.plans);
+    note(ui, t, crate::tl!("Cuts the site into sheets at a plan scale: a layout a sheet, its viewport showing its part of the plan, named by row and column, with an index of the sheets on the plan."));
+    let papers = ["A0", "A1", "A2", "A3", "A4"];
+    egui::Grid::new("xpress-mapbook").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+        grid_row(ui, crate::tl!("Plan scale"), |ui| {
+            ui.horizontal(|ui| {
+                ui.label("1 :");
+                ui.add(egui::DragValue::new(&mut l.scale).range(10.0..=100_000.0).speed(10.0));
+            });
+        });
+        grid_row(ui, crate::tl!("Paper"), |ui| {
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("xpress-mapbook-paper").selected_text(papers[l.paper]).width(60.0).show_ui(ui, |ui| {
+                    for (i, p) in papers.iter().enumerate() {
+                        ui.selectable_value(&mut l.paper, i, *p);
+                    }
+                });
+                ui.checkbox(&mut l.landscape, crate::tl!("Landscape"));
+            });
+        });
+        grid_row(ui, crate::tl!("Overlap"), |ui| {
+            ui.add(egui::DragValue::new(&mut l.overlap).range(0.0..=50.0).suffix(" %"));
+        });
+        grid_row(ui, crate::tl!("Names"), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut l.sheet_prefix).desired_width(80.0));
+        });
+        grid_row(ui, crate::tl!("Units"), |ui| units_combo(ui, "xpress-mapbook-units", &mut st.units));
+    });
+    picked_line(app, ui, crate::tl!("Area"), &mut l.book_area, t);
+    note(ui, t, crate::tl!("No area: the whole drawing. With one, sheets it misses are left out."));
+    ui.add_space(6.0);
+    if ui.add_enabled(has_doc(app), egui::Button::new(RichText::new(crate::tl!("Make the sheets")).strong())).clicked() {
+        let mut q = json!({ "scale": l.scale, "paper": papers[l.paper], "landscape": l.landscape, "overlap": l.overlap, "prefix": l.sheet_prefix });
+        if let Some(a) = &l.book_area {
+            q["area"] = json!(a);
+        }
+        if let Some(u) = units(st) {
+            q["units"] = u;
+        }
+        run(app, st, "mapbook", q, |v| {
+            crate::tf!("{n} sheets, {r} rows by {c} columns", n = v["sheets"].as_array().map_or(0, Vec::len).to_string(), r = v["rows"].to_string(), c = v["cols"].to_string())
+        });
+    }
+    note(ui, t, crate::tl!("A rerun deletes the sheets made before. One Undo takes the whole book back."));
+    st.plans = l;
+}
+
+thread_local! {
+    /// The background map's tiles being fetched, and the call to finish with them.
+    static FETCHING: std::cell::RefCell<Option<(fetch::Shared, Value)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Ask the engine which tiles the map needs, and start fetching them.
+fn start_background(app: &mut CadApp, ui: &egui::Ui, st: &mut State, q: Value) {
+    let Some(v) = run(app, st, "backgroundmap", q.clone(), |_| String::new()) else { return };
+    let want: Vec<fetch::Want> = v["need"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| Some(fetch::Want { z: t["z"].as_u64()?, x: t["x"].as_u64()?, y: t["y"].as_u64()?, url: t["url"].as_str()?.to_string() }))
+        .collect();
+    if want.is_empty() {
+        st.said = Some((false, crate::tl!("No tiles cover the area").to_string()));
+        return;
+    }
+    st.said = None;
+    let job = fetch::start(want, ui.ctx().clone());
+    FETCHING.with(|f| *f.borrow_mut() = Some((job, q)));
+}
+
+/// Place the background map once its tiles have come (whichever tool is showing).
+fn poll_background(app: &mut CadApp, st: &mut State) {
+    let done = FETCHING.with(|f| {
+        let ready = f.borrow().as_ref().is_some_and(|(j, _)| fetch::lock(j).finished);
+        if ready { f.borrow_mut().take() } else { None }
+    });
+    let Some((job, mut q)) = done else { return };
+    let (tiles, failed, why, cancelled) = {
+        let mut j = fetch::lock(&job);
+        (std::mem::take(&mut j.tiles), j.failed, j.why.clone(), j.cancelled)
+    };
+    if cancelled {
+        st.said = Some((true, crate::tl!("Stopped").to_string()));
+        return;
+    }
+    if tiles.is_empty() {
+        st.said = Some((false, crate::tf!("No tiles came: {why}", why = why.unwrap_or_default())));
+        return;
+    }
+    q["tiles"] = json!(tiles);
+    run(app, st, "backgroundmap", q, |v| {
+        let mut said = crate::tf!("Background map at zoom {z}", z = v["zoom"].to_string());
+        if failed > 0 {
+            said = format!("{said}; {}", crate::tf!("{n} tiles did not come", n = failed.to_string()));
+        }
+        said
+    });
+}
+
+fn background_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut l = std::mem::take(&mut st.plans);
+    let mut g = std::mem::take(&mut st.gis);
+    refresh_crs(app, &mut g);
+    let has_crs = g.current.is_some();
+    st.gis = g;
+    note(ui, t, crate::tl!("A web map under the drawing, warped into the drawing's coordinate system. The tiles are fetched from the internet, and the source's credit is written under the map."));
+    if !has_crs {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(crate::tl!("The drawing has no coordinate system.")).color(t.warn));
+            if ui.small_button(crate::tl!("Set it")).clicked() {
+                st.tool = Tool::Crs;
+            }
+        });
+    }
+    let sources = [crate::tl!("Street map (OpenStreetMap)"), crate::tl!("Aerial imagery (Esri)"), crate::tl!("Topographic (OpenTopoMap)"), crate::tl!("My own tile address")];
+    let details = [crate::tl!("Coarse"), crate::tl!("Normal"), crate::tl!("Fine")];
+    egui::Grid::new("xpress-background").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+        grid_row(ui, crate::tl!("Map"), |ui| {
+            egui::ComboBox::from_id_salt("xpress-background-source").selected_text(sources[l.source]).truncate().width((ui.available_width() - 8.0).clamp(120.0, 240.0)).show_ui(ui, |ui| {
+                for (i, s) in sources.iter().enumerate() {
+                    ui.selectable_value(&mut l.source, i, *s);
+                }
+            });
+        });
+        if l.source == 3 {
+            grid_row(ui, crate::tl!("Address"), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut l.own_url).hint_text("https://…/{z}/{x}/{y}.png").desired_width((ui.available_width() - 4.0).clamp(100.0, 240.0)));
+            });
+            grid_row(ui, crate::tl!("Credit"), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut l.own_credit).hint_text("© …").desired_width((ui.available_width() - 4.0).clamp(100.0, 240.0)));
+            });
+        }
+        grid_row(ui, crate::tl!("Detail"), |ui| {
+            ui.horizontal(|ui| {
+                for (i, d) in details.iter().enumerate() {
+                    ui.radio_value(&mut l.detail, i, *d);
+                }
+            });
+        });
+    });
+    let fetching = FETCHING.with(|f| f.borrow().as_ref().map(|(j, _)| (j.clone(), fetch::lock(j).done, fetch::lock(j).total)));
+    ui.add_space(6.0);
+    if let Some((job, done, total)) = fetching {
+        ui.horizontal(|ui| {
+            ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32).text(crate::tf!("{d} of {n} tiles", d = done.to_string(), n = total.to_string())).desired_width((ui.available_width() - 70.0).max(80.0)));
+            if ui.button(crate::tl!("Stop")).clicked() {
+                fetch::lock(&job).cancelled = true;
+            }
+        });
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            let ready = has_doc(app) && has_crs && (l.source != 3 || !l.own_url.trim().is_empty());
+            if ui.add_enabled(ready, egui::Button::new(RichText::new(crate::tl!("Fetch the map")).strong())).clicked() {
+                let source = match l.source {
+                    0 => json!("osm"),
+                    1 => json!("imagery"),
+                    2 => json!("topo"),
+                    _ => json!(l.own_url.trim()),
+                };
+                let pixels = [1024, 2048, 4096][l.detail];
+                let mut q = json!({ "source": source, "pixels": pixels });
+                if l.source == 3 && !l.own_credit.trim().is_empty() {
+                    q["attribution"] = json!(l.own_credit.trim());
+                }
+                start_background(app, ui, st, q);
+            }
+            if ui.add_enabled(has_doc(app) && has_crs, egui::Button::new(crate::tl!("Fetch again"))).on_hover_text(crate::tl!("The same map as before: for a drawing opened again, whose map shows as a frame")).clicked() {
+                start_background(app, ui, st, json!({ "refresh": true }));
+            }
+            if ui.add_enabled(has_doc(app), egui::Button::new(crate::tl!("Take it away"))).clicked() {
+                run(app, st, "backgroundmap", json!({ "clear": true }), |_| crate::tl!("Background map taken away").to_string());
+            }
+        });
+    }
+    note(ui, t, crate::tl!("It covers the drawing and a little round it. The map's pixels stay with the open drawing only: after opening the drawing again, Fetch again."));
+    st.plans = l;
 }
 
 #[cfg(test)]

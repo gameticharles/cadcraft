@@ -9,6 +9,7 @@
 //! saying what the object is (`contour:major`), then values (`1040` reals) where they help.
 
 mod angle;
+mod background;
 mod attrs;
 mod cogo;
 mod contours;
@@ -16,10 +17,14 @@ mod crs;
 mod f2f;
 mod gis;
 mod gisfmt;
+mod lots;
+mod mapbook;
 mod out;
 mod profile;
 mod sample;
 mod spots;
+mod tables;
+mod thematic;
 mod surface;
 mod traverse;
 mod volume;
@@ -85,6 +90,26 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{at: [e, n, z?]} (the panel's Pick buttons run it on the canvas)")
             .noundo()
             .interactive(|_| Ok(Box::new(cogo::PickM))),
+        CommandSpec::new("lotsplit", "Split a Parcel into Lots...", lots::run)
+            .menu(&["Survey", "Parcels", "Split a Parcel into Lots..."])
+            .alias(&["lotdivide", "xlots"])
+            .params(lots::PARAMS),
+        CommandSpec::new("surveytable", "Survey Table...", tables::run)
+            .menu(&["Survey", "Parcels", "Survey Table..."])
+            .alias(&["xtable", "pointtable", "linetable"])
+            .params(tables::PARAMS),
+        CommandSpec::new("thematic", "Thematic Map...", thematic::run)
+            .menu(&["Survey", "Data", "Thematic Map..."])
+            .alias(&["xtheme", "thematicmap"])
+            .params(thematic::PARAMS),
+        CommandSpec::new("mapbook", "Map Book...", mapbook::run)
+            .menu(&["Survey", "Data", "Map Book..."])
+            .alias(&["xmapbook", "sheets"])
+            .params(mapbook::PARAMS),
+        CommandSpec::new("backgroundmap", "Background Map...", background::run)
+            .menu(&["Survey", "Data", "Background Map..."])
+            .alias(&["xbasemap", "basemap"])
+            .params(background::PARAMS),
         CommandSpec::new("fieldtofinish", "Field to Finish...", f2f::run)
             .menu(&["Survey", "Points", "Field to Finish..."])
             .alias(&["f2f", "xf2f"])
@@ -147,6 +172,11 @@ pub const NO_FILES: &[&str] = &[
     "attributes",
     "attributes.select",
     "attributes.label",
+    "lotsplit",
+    "surveytable",
+    "thematic",
+    "mapbook",
+    "backgroundmap",
 ];
 
 /// Ids of the tools' commands that read or write files, each path held to the automation roots where it is touched.

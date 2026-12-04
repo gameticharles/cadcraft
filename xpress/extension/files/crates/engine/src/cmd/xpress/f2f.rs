@@ -945,4 +945,18 @@ mod tests {
         let bld = d.space(&space).unwrap().iter().find(|e| matches!(e.kind, EntityKind::Polyline3d(_))).expect("the building is a breakline");
         assert!(out::made_as(&bld.common.xdata, "brk:f2f"));
     }
+
+    #[test]
+    fn a_surface_reads_the_shots_but_not_inverts_symbols_or_labels() {
+        let mut s = Session::new();
+        s.execute("new", &json!({})).unwrap();
+        let p = json!({ "points": [
+            ["1", 0.0, 0.0, 100.0, "GL"], ["2", 10.0, 0.0, 100.5, "GL"], ["3", 10.0, 10.0, 101.0, "TREE"],
+            ["4", 0.0, 10.0, 100.2, "GL"], ["5", 5.0, 5.0, 95.0, "MH_INV"],
+        ]});
+        run(&mut s, &p).unwrap();
+        let info = s.execute("surface.info", &json!({})).unwrap();
+        assert_eq!(info["points"], 4, "{info}");
+        assert_eq!(info["minZ"], 100.0, "{info}");
+    }
 }

@@ -27,9 +27,14 @@ old = "rstar = { version = \"0.13\", default-features = false }\n"
 new = "rstar = { version = \"0.13\", default-features = false }\n# CAD Studio: the survey tools' surfaces (constrained Delaunay; MIT OR Apache-2.0).\nspade = { version = \"=2.15.1\", default-features = false, features = [\"std\"] }\n# CAD Studio: GIS import, export and coordinate systems (all pure Rust, MIT or MIT OR Apache-2.0).\nproj4rs = \"=0.3.1\"\nshapefile = \"=0.9.0\"\nroxmltree = \"0.21\"\nzip = { version = \"9.1.3\", default-features = false, features = [\"deflate-flate2\"] }\n"
 
 [[text]]
+file = "crates/ui-egui/Cargo.toml"
+old = "[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]\ncraft-update = { workspace = true }\n"
+new = "[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]\ncraft-update = { workspace = true }\n# CAD Studio: the background map's tiles (the panel, xpress/fetch.rs), with craft-update's own ureq features.\nureq = { version = \"3.4\", default-features = false, features = [\"rustls-no-provider\", \"_ring\", \"gzip\", \"platform-verifier\"] }\n\n# CAD Studio: the background map's tiles in the browser (the panel, xpress/fetch.rs).\n[target.'cfg(target_arch = \"wasm32\")'.dependencies]\nwasm-bindgen = \"0.2\"\nwasm-bindgen-futures = \"0.4\"\njs-sys = \"0.3\"\nweb-sys = { version = \"0.3\", features = [\"Window\", \"Response\"] }\n"
+
+[[text]]
 file = "crates/engine/src/file_access/commands.rs"
 old = "pub const NO_FILES: &[&str] = &[\n"
-new = "pub const NO_FILES: &[&str] = &[\n    // CAD Studio: Xpress Survey's tools read and draw in the drawing only (crates/engine/src/cmd/xpress.rs NO_FILES).\n    \"contours\",\n    \"surface.info\",\n    \"spotheights\",\n    \"gridheights\",\n    \"volumes\",\n    \"profile\",\n    \"xsections\",\n    \"inverse\",\n    \"sideshot\",\n    \"cogointersect\",\n    \"traverse\",\n    \"xpress.pickpoint\",\n    \"crs\",\n    \"crs.convert\",\n    \"crs.reproject\",\n    \"attributes\",\n    \"attributes.select\",\n    \"attributes.label\",\n"
+new = "pub const NO_FILES: &[&str] = &[\n    // CAD Studio: Xpress Survey's tools read and draw in the drawing only (crates/engine/src/cmd/xpress.rs NO_FILES).\n    \"contours\",\n    \"surface.info\",\n    \"spotheights\",\n    \"gridheights\",\n    \"volumes\",\n    \"profile\",\n    \"xsections\",\n    \"inverse\",\n    \"sideshot\",\n    \"cogointersect\",\n    \"traverse\",\n    \"xpress.pickpoint\",\n    \"crs\",\n    \"crs.convert\",\n    \"crs.reproject\",\n    \"attributes\",\n    \"attributes.select\",\n    \"attributes.label\",\n    \"lotsplit\",\n    \"surveytable\",\n    \"thematic\",\n    \"mapbook\",\n    \"backgroundmap\",\n"
 
 # ---------------------------------------------------------------------------------------------------- menus
 
@@ -244,6 +249,12 @@ text = """
 	Open traverse	支导线
 	GIS	地理信息
 	Field to Finish...	野外编码成图...
+	Parcels	宗地
+	Split a Parcel into Lots...	宗地分割...
+	Survey Table...	测量表...
+	Thematic Map...	专题图...
+	Map Book...	图册...
+	Background Map...	底图...
 	Field to Finish	野外编码成图
 	Plan scale	图纸比例
 	Labels	标注
