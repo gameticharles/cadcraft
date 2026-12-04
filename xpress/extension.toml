@@ -24,12 +24,12 @@ new = "        v.extend(lisp::specs());\n        v.extend(xpress::specs()); // C
 [[text]]
 file = "crates/engine/Cargo.toml"
 old = "rstar = { version = \"0.13\", default-features = false }\n"
-new = "rstar = { version = \"0.13\", default-features = false }\n# CAD Studio: the survey tools' surfaces (constrained Delaunay; MIT OR Apache-2.0).\nspade = { version = \"=2.15.1\", default-features = false, features = [\"std\"] }\n"
+new = "rstar = { version = \"0.13\", default-features = false }\n# CAD Studio: the survey tools' surfaces (constrained Delaunay; MIT OR Apache-2.0).\nspade = { version = \"=2.15.1\", default-features = false, features = [\"std\"] }\n# CAD Studio: GIS import, export and coordinate systems (all pure Rust, MIT or MIT OR Apache-2.0).\nproj4rs = \"=0.3.1\"\nshapefile = \"=0.9.0\"\nroxmltree = \"0.21\"\nzip = { version = \"9.1.3\", default-features = false, features = [\"deflate-flate2\"] }\n"
 
 [[text]]
 file = "crates/engine/src/file_access/commands.rs"
 old = "pub const NO_FILES: &[&str] = &[\n"
-new = "pub const NO_FILES: &[&str] = &[\n    // CAD Studio: Xpress Survey's tools read and draw in the drawing only (crates/engine/src/cmd/xpress.rs NO_FILES).\n    \"contours\",\n    \"surface.info\",\n    \"spotheights\",\n    \"gridheights\",\n    \"volumes\",\n    \"profile\",\n    \"xsections\",\n    \"inverse\",\n    \"sideshot\",\n    \"cogointersect\",\n    \"traverse\",\n    \"xpress.pickpoint\",\n"
+new = "pub const NO_FILES: &[&str] = &[\n    // CAD Studio: Xpress Survey's tools read and draw in the drawing only (crates/engine/src/cmd/xpress.rs NO_FILES).\n    \"contours\",\n    \"surface.info\",\n    \"spotheights\",\n    \"gridheights\",\n    \"volumes\",\n    \"profile\",\n    \"xsections\",\n    \"inverse\",\n    \"sideshot\",\n    \"cogointersect\",\n    \"traverse\",\n    \"xpress.pickpoint\",\n    \"crs\",\n    \"crs.convert\",\n    \"crs.reproject\",\n    \"attributes\",\n    \"attributes.select\",\n    \"attributes.label\",\n"
 
 # ---------------------------------------------------------------------------------------------------- menus
 
@@ -128,6 +128,38 @@ file = "crates/ui-egui/src/docking.rs"
 old = "Panel::Blocks => (vec2(240.0, 260.0), 720.0),"
 new = "Panel::Blocks | Panel::Survey => (vec2(240.0, 260.0), 720.0),"
 
+# GISIMPORT and GISEXPORT read and write files (each path held to the automation roots where it is touched).
+[[text]]
+file = "crates/engine/src/file_access/commands.rs"
+old = "    \"export\",\n"
+new = "    \"export\",\n    \"gisexport\", // CAD Studio\n    \"gisimport\", // CAD Studio\n"
+
+# GIS files open into the drawing (GISIMPORT): File ▸ Open, window drops, and the browser's picker and drops.
+[[text]]
+file = "crates/engine/src/cmd/file.rs"
+old = "fn run_open(s: &mut Session, p: &Value) -> Result<Value> {\n"
+new = "fn run_open(s: &mut Session, p: &Value) -> Result<Value> {\n    if let Some(r) = super::xpress::open_gis(s, p) {\n        return r; // CAD Studio: a GIS file is imported into the drawing\n    }\n"
+
+[[text]]
+file = "crates/ui-egui/src/lib.rs"
+old = "    pub fn open_path(&mut self, path: &Path) {\n"
+new = "    pub fn open_path(&mut self, path: &Path) {\n        if crate::xpress::open_gis_path(self, path) {\n            return; // CAD Studio: a GIS file is imported into the drawing\n        }\n"
+
+[[text]]
+file = "crates/ui-egui/src/lib.rs"
+old = "        if is_lisp_file(name) {\n            return self.load_lisp(name, &String::from_utf8_lossy(bytes));\n        }\n"
+new = "        if is_lisp_file(name) {\n            return self.load_lisp(name, &String::from_utf8_lossy(bytes));\n        }\n        if crate::xpress::open_gis_bytes(self, name, bytes) {\n            return; // CAD Studio: a GIS file is imported into the drawing\n        }\n"
+
+[[text]]
+file = "apps/cadcraft-web/src/upload.rs"
+old = ".otc\"; // CAD Studio: TrueType and OpenType fonts too"
+new = ".otc,.shp,.zip,.geojson,.json,.kml,.kmz,.csv\"; // CAD Studio: TrueType and OpenType fonts, and GIS files, too"
+
+[[text]]
+file = "apps/cadcraft/src/main.rs"
+old = "            (i18n::t(\"PDF files (PDF)\"), vec![\"pdf\"]),\n            (i18n::t(\"All files\"), vec![\"*\"]),\n        ],\n        Pick::Save(name) =>"
+new = "            (i18n::t(\"PDF files (PDF)\"), vec![\"pdf\"]),\n            // CAD Studio: imported into the drawing (GISIMPORT).\n            (i18n::t(\"GIS files (SHP, GeoJSON, KML, KMZ, CSV)\"), vec![\"shp\", \"zip\", \"geojson\", \"json\", \"kml\", \"kmz\", \"csv\"]),\n            (i18n::t(\"All files\"), vec![\"*\"]),\n        ],\n        // CAD Studio: GISEXPORT's file types.\n        Pick::Save(name) if cadcraft_ui_egui::xpress::gis_save_filter(name).is_some() => cadcraft_ui_egui::xpress::gis_save_filter(name)\n            .map(|(label, ext)| vec![(i18n::t(label), vec![ext]), (i18n::t(\"All files\"), vec![\"*\"])])\n            .unwrap_or_default(),\n        Pick::Save(name) =>"
+
 # ---------------------------------------------------------------------------------------------------- Chinese
 # Chinese menus and commands must be complete (CADCraft's test); the other languages show English until translated.
 
@@ -210,6 +242,39 @@ text = """
 	On the start	起始站
 	On a known station	已知站
 	Open traverse	支导线
+	GIS	地理信息
+	Data	数据
+	Coordinate System...	坐标系...
+	Convert Coordinates...	坐标转换...
+	Move Drawing to Another System...	将图形转换到其他坐标系...
+	Import GIS File...	导入 GIS 文件...
+	Export GIS File...	导出 GIS 文件...
+	Attributes...	属性...
+	Select by Attribute...	按属性选择...
+	Label by Attribute...	按属性标注...
+	GIS files (SHP, GeoJSON, KML, KMZ, CSV)	GIS 文件 (SHP, GeoJSON, KML, KMZ, CSV)
+	Coordinate System	坐标系
+	Attributes	属性
+	The drawing's system	图形的坐标系
+	None set	未设置
+	Set the drawing's system	设置图形的坐标系
+	Convert a point	转换一个点
+	Move the drawing to another system	将图形转换到其他坐标系
+	Move the drawing	转换图形
+	The file's system	文件的坐标系
+	As the file says	按文件所示
+	Layer from field	图层取自字段
+	CSV is N, E	CSV 为 N, E
+	Choose a file…	选择文件…
+	Or drop the file on the drawing.	或将文件拖到图形上。
+	Export…	导出…
+	Layers that are on	打开的图层
+	On the ground in Google Earth	在 Google Earth 中贴地
+	Of the selection	所选对象的
+	Add a field	添加字段
+	Remove the field	删除字段
+	Select by attribute	按属性选择
+	Label by attribute	按属性标注
 	Compute the intersection	计算交会点
 	End station	终止站
 	Closing angle	闭合角

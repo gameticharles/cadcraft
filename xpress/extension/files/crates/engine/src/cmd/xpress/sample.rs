@@ -185,40 +185,43 @@ pub fn line_points(s: &Session, handle: &Value, what: &str) -> Result<(Vec<P2>, 
     let d = s.doc()?;
     let e = d.entity(h).ok_or_else(|| bad(what, format!("no object {}", h.hex())))?;
     Ok(match &e.kind {
-        EntityKind::LwPolyline(pl) => {
-            let n = pl.vertices.len();
-            let mut pts = Vec::new();
-            for i in 0..n {
-                let v = &pl.vertices[i];
-                pts.push((v.p.x, v.p.y));
-                let last = i + 1 == n;
-                if last && !pl.closed {
-                    break;
-                }
-                let w = &pl.vertices[(i + 1) % n];
-                if v.bulge.abs() > 1e-9 {
-                    // The arc's sagitta-true chords: 4·atan(bulge) is the included angle.
-                    let angle = 4.0 * v.bulge.atan();
-                    let chord = (w.p.x - v.p.x).hypot(w.p.y - v.p.y);
-                    let r = chord / (2.0 * (angle / 2.0).sin().abs().max(1e-12));
-                    let (mx, my) = ((v.p.x + w.p.x) / 2.0, (v.p.y + w.p.y) / 2.0);
-                    let (dx, dy) = ((w.p.x - v.p.x) / chord.max(1e-12), (w.p.y - v.p.y) / chord.max(1e-12));
-                    let off = r * (angle / 2.0).cos() * angle.signum();
-                    let (cx, cy) = (mx - dy * off, my + dx * off);
-                    let a0 = (v.p.y - cy).atan2(v.p.x - cx);
-                    let parts = ((angle.abs() / (std::f64::consts::PI / 32.0)).ceil() as usize).max(2);
-                    for k in 1..parts {
-                        let a = a0 + angle * k as f64 / parts as f64;
-                        pts.push((cx + r * a.cos(), cy + r * a.sin()));
-                    }
-                }
-            }
-            (pts, pl.closed)
-        }
+        EntityKind::LwPolyline(pl) => lw_points(pl),
         EntityKind::Polyline3d(pl) => (pl.points.iter().map(|p| (p.x, p.y)).collect(), pl.closed),
         EntityKind::Line(l) => (vec![(l.a.x, l.a.y), (l.b.x, l.b.y)], false),
         _ => return Err(bad(what, "pick a polyline, 3D polyline or line")),
     })
+}
+
+/// A 2D polyline's points, with its arc segments as sagitta-true chords, and whether it is closed.
+pub fn lw_points(pl: &cadcraft_doc::LwPolyline) -> (Vec<P2>, bool) {
+    let n = pl.vertices.len();
+    let mut pts = Vec::new();
+    for i in 0..n {
+        let v = &pl.vertices[i];
+        pts.push((v.p.x, v.p.y));
+        let last = i + 1 == n;
+        if last && !pl.closed {
+            break;
+        }
+        let w = &pl.vertices[(i + 1) % n];
+        if v.bulge.abs() > 1e-9 {
+            // The arc's sagitta-true chords: 4·atan(bulge) is the included angle.
+            let angle = 4.0 * v.bulge.atan();
+            let chord = (w.p.x - v.p.x).hypot(w.p.y - v.p.y);
+            let r = chord / (2.0 * (angle / 2.0).sin().abs().max(1e-12));
+            let (mx, my) = ((v.p.x + w.p.x) / 2.0, (v.p.y + w.p.y) / 2.0);
+            let (dx, dy) = ((w.p.x - v.p.x) / chord.max(1e-12), (w.p.y - v.p.y) / chord.max(1e-12));
+            let off = r * (angle / 2.0).cos() * angle.signum();
+            let (cx, cy) = (mx - dy * off, my + dx * off);
+            let a0 = (v.p.y - cy).atan2(v.p.x - cx);
+            let parts = ((angle.abs() / (std::f64::consts::PI / 32.0)).ceil() as usize).max(2);
+            for k in 1..parts {
+                let a = a0 + angle * k as f64 / parts as f64;
+                pts.push((cx + r * a.cos(), cy + r * a.sin()));
+            }
+        }
+    }
+    (pts, pl.closed)
 }
 
 /// Whether `p` is inside the ring `poly` (even–odd).

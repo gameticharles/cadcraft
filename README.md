@@ -72,6 +72,8 @@ The tools so far (Survey menu, and the Xpress Survey panel from the toolbar's gr
 
 - Terrain: CONTOURS, SURFACE.INFO, SPOTHEIGHTS, GRIDHEIGHTS, VOLUMES (CUTFILL), PROFILE, XSECTIONS.
 - COGO: INVERSE, SIDESHOT, COGOINTERSECT, TRAVERSE (adjustment by Bowditch or transit).
+- GIS: CRS, CRS.CONVERT, CRS.REPROJECT, GISIMPORT and GISEXPORT (GeoJSON, KML, KMZ, shapefiles, CSV).
+- Data: ATTRIBUTES, ATTRIBUTES.SELECT, ATTRIBUTES.LABEL.
 
 When CADCraft ships its planned plug-in API (Rust compiled to WebAssembly), the tools can move to it and the
 hooks go.

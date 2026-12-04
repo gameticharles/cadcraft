@@ -9,8 +9,12 @@
 //! saying what the object is (`contour:major`), then values (`1040` reals) where they help.
 
 mod angle;
+mod attrs;
 mod cogo;
 mod contours;
+mod crs;
+mod gis;
+mod gisfmt;
 mod out;
 mod profile;
 mod sample;
@@ -20,6 +24,7 @@ mod traverse;
 mod volume;
 
 pub use cogo::take_pick;
+pub use gis::{is_gis_name, open_gis};
 
 use super::CommandSpec;
 
@@ -79,21 +84,81 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{at: [e, n, z?]} (the panel's Pick buttons run it on the canvas)")
             .noundo()
             .interactive(|_| Ok(Box::new(cogo::PickM))),
+        CommandSpec::new("crs", "Coordinate System...", crs::run_crs)
+            .menu(&["Survey", "GIS", "Coordinate System..."])
+            .alias(&["xcrs"])
+            .params(crs::CRS_PARAMS),
+        CommandSpec::new("crs.convert", "Convert Coordinates...", crs::run_convert)
+            .menu(&["Survey", "GIS", "Convert Coordinates..."])
+            .alias(&["xconvert"])
+            .params(crs::CONVERT_PARAMS)
+            .noundo(),
+        CommandSpec::new("crs.reproject", "Move Drawing to Another System...", crs::run_reproject)
+            .menu(&["Survey", "GIS", "Move Drawing to Another System..."])
+            .alias(&["xreproject"])
+            .params(crs::REPROJECT_PARAMS),
+        CommandSpec::new("gisimport", "Import GIS File...", gis::run_import)
+            .menu(&["Survey", "GIS", "Import GIS File..."])
+            .alias(&["ximport", "shpin", "kmlin"])
+            .params(gis::IMPORT_PARAMS),
+        CommandSpec::new("gisexport", "Export GIS File...", gis::run_export)
+            .menu(&["Survey", "GIS", "Export GIS File..."])
+            .alias(&["xexport", "shpout", "kmlout", "googleearth"])
+            .params(gis::EXPORT_PARAMS)
+            .noundo(),
+        CommandSpec::new("attributes", "Attributes...", attrs::run)
+            .menu(&["Survey", "Data", "Attributes..."])
+            .alias(&["xattr"])
+            .params(attrs::PARAMS),
+        CommandSpec::new("attributes.select", "Select by Attribute...", attrs::run_select)
+            .menu(&["Survey", "Data", "Select by Attribute..."])
+            .alias(&["xquery"])
+            .params(attrs::SELECT_PARAMS)
+            .noundo(),
+        CommandSpec::new("attributes.label", "Label by Attribute...", attrs::run_label)
+            .menu(&["Survey", "Data", "Label by Attribute..."])
+            .alias(&["xlabel"])
+            .params(attrs::LABEL_PARAMS),
     ]
 }
 
 /// Ids of the tools' commands that touch no files (CADCraft's file-access lists).
-pub const NO_FILES: &[&str] =
-    &["contours", "surface.info", "spotheights", "gridheights", "volumes", "profile", "xsections", "inverse", "sideshot", "cogointersect", "traverse", "xpress.pickpoint"];
+pub const NO_FILES: &[&str] = &[
+    "contours",
+    "surface.info",
+    "spotheights",
+    "gridheights",
+    "volumes",
+    "profile",
+    "xsections",
+    "inverse",
+    "sideshot",
+    "cogointersect",
+    "traverse",
+    "xpress.pickpoint",
+    "crs",
+    "crs.convert",
+    "crs.reproject",
+    "attributes",
+    "attributes.select",
+    "attributes.label",
+];
+
+/// Ids of the tools' commands that read or write files, each path held to the automation roots where it is touched.
+pub const FILES: &[&str] = &["gisimport", "gisexport"];
 
 #[cfg(test)]
 mod tests {
-    /// Each tool is on CADCraft's touches-no-files list (xpress/extension.toml adds them there).
+    /// Each tool is on CADCraft's file-access lists, as touching files or not (xpress/extension.toml adds them there).
     #[test]
-    fn every_tool_is_listed_as_touching_no_files() {
+    fn every_tool_is_listed_for_file_access() {
         for spec in super::specs() {
-            assert!(super::NO_FILES.contains(&spec.id), "{} is not in NO_FILES", spec.id);
-            assert!(crate::file_access::commands::NO_FILES.contains(&spec.id), "{} is not in file_access NO_FILES", spec.id);
+            if super::FILES.contains(&spec.id) {
+                assert!(crate::file_access::commands::FILES.contains(&spec.id), "{} is not in file_access FILES", spec.id);
+            } else {
+                assert!(super::NO_FILES.contains(&spec.id), "{} is not in NO_FILES", spec.id);
+                assert!(crate::file_access::commands::NO_FILES.contains(&spec.id), "{} is not in file_access NO_FILES", spec.id);
+            }
         }
     }
 }

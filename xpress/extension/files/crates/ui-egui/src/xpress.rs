@@ -34,6 +34,27 @@ const TYPED: &[(&str, Tool)] = &[
     ("traverse", Tool::Traverse),
     ("xtrav", Tool::Traverse),
     ("trav", Tool::Traverse),
+    ("crs", Tool::Crs),
+    ("xcrs", Tool::Crs),
+    ("crs.convert", Tool::Crs),
+    ("xconvert", Tool::Crs),
+    ("crs.reproject", Tool::Crs),
+    ("xreproject", Tool::Crs),
+    ("gisimport", Tool::Import),
+    ("ximport", Tool::Import),
+    ("shpin", Tool::Import),
+    ("kmlin", Tool::Import),
+    ("gisexport", Tool::Export),
+    ("xexport", Tool::Export),
+    ("shpout", Tool::Export),
+    ("kmlout", Tool::Export),
+    ("googleearth", Tool::Export),
+    ("attributes", Tool::Attributes),
+    ("xattr", Tool::Attributes),
+    ("attributes.select", Tool::Attributes),
+    ("xquery", Tool::Attributes),
+    ("attributes.label", Tool::Attributes),
+    ("xlabel", Tool::Attributes),
 ];
 
 /// Survey ▸ Xpress Survey Panel, the toolbar icon, and the tools typed on the command line open the panel.
@@ -73,11 +94,16 @@ enum Tool {
     Sideshot,
     Intersect,
     Traverse,
+    Crs,
+    Import,
+    Export,
+    Attributes,
 }
 
 impl Tool {
     const TERRAIN: [Tool; 6] = [Tool::Contours, Tool::Spots, Tool::Grid, Tool::Volumes, Tool::Profile, Tool::Sections];
     const COGO: [Tool; 4] = [Tool::Inverse, Tool::Sideshot, Tool::Intersect, Tool::Traverse];
+    const GIS: [Tool; 4] = [Tool::Crs, Tool::Import, Tool::Export, Tool::Attributes];
     fn label(self) -> &'static str {
         match self {
             Tool::Contours => crate::tl!("Contours from Points"),
@@ -90,6 +116,10 @@ impl Tool {
             Tool::Sideshot => crate::tl!("Bearing and Distance"),
             Tool::Intersect => crate::tl!("Intersection"),
             Tool::Traverse => crate::tl!("Traverse"),
+            Tool::Crs => crate::tl!("Coordinate System"),
+            Tool::Import => crate::tl!("Import"),
+            Tool::Export => crate::tl!("Export"),
+            Tool::Attributes => crate::tl!("Attributes"),
         }
     }
 }
@@ -158,6 +188,7 @@ struct State {
     columns: u32,
     with_design: bool,
     cogo: Cogo,
+    gis: Gis,
     /// What the last run said.
     said: Option<(bool, String)>,
 }
@@ -199,6 +230,7 @@ impl Default for State {
             columns: 3,
             with_design: false,
             cogo: Cogo::default(),
+            gis: Gis::default(),
             said: None,
         }
     }
@@ -218,7 +250,7 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     ui.add_space(6.0);
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| {
-        for (group, tools) in [(crate::tl!("Terrain"), &Tool::TERRAIN[..]), (crate::tl!("COGO"), &Tool::COGO[..])] {
+        for (group, tools) in [(crate::tl!("Terrain"), &Tool::TERRAIN[..]), (crate::tl!("COGO"), &Tool::COGO[..]), (crate::tl!("GIS"), &Tool::GIS[..])] {
             ui.label(RichText::new(group).strong());
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
@@ -243,6 +275,10 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
             Tool::Sideshot => sideshot(app, ui, &mut st, &t),
             Tool::Intersect => intersect(app, ui, &mut st, &t),
             Tool::Traverse => traverse(app, ui, &mut st, &t),
+            Tool::Crs => crs_tool(app, ui, &mut st, &t),
+            Tool::Import => import_tool(app, ui, &mut st, &t),
+            Tool::Export => export_tool(app, ui, &mut st, &t),
+            Tool::Attributes => attributes_tool(app, ui, &mut st, &t),
         }
         if let Some((ok, said)) = &st.said {
             ui.add_space(4.0);
@@ -694,6 +730,7 @@ enum Slot {
     TraverseStart,
     TraverseBacksight,
     TraverseEnd,
+    Convert,
 }
 
 /// A point typed or picked: easting, northing and an optional height, as typed.
@@ -779,6 +816,8 @@ struct Cogo {
     scale: f64,
     dotted: bool,
     solved: Option<Value>,
+    /// The point being converted (Coordinate System tool).
+    convert: PointText,
 }
 
 impl Default for Cogo {
@@ -819,6 +858,7 @@ impl Default for Cogo {
             scale: 1.0,
             dotted: false,
             solved: None,
+            convert: PointText::default(),
         }
     }
 }
@@ -837,6 +877,7 @@ fn take_pick(app: &CadApp, c: &mut Cogo) {
             Slot::TraverseStart => c.start.set(p),
             Slot::TraverseBacksight => c.ro.set(p),
             Slot::TraverseEnd => c.end.set(p),
+            Slot::Convert => c.convert.set(p),
         }
     } else if app.session.running.is_none() {
         c.picking = None;
@@ -855,6 +896,7 @@ fn point_fields(app: &mut CadApp, ui: &mut egui::Ui, label: &str, slot: Slot, c:
         Slot::TraverseStart => &mut c.start,
         Slot::TraverseBacksight => &mut c.ro,
         Slot::TraverseEnd => &mut c.end,
+        Slot::Convert => &mut c.convert,
     };
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).color(t.text_dim));
@@ -1207,9 +1249,471 @@ fn traverse(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
     st.cogo = c;
 }
 
+// ---------------------------------------------------------------------------------------------------- GIS
+
+/// GIS files: dropped on the window, opened with File ▸ Open (or the browser's picker), they are imported into
+/// the drawing (GISIMPORT) rather than opened as drawings.
+pub fn is_gis_file(name: &str) -> bool {
+    cadcraft_engine::cmd::xpress::is_gis_name(name)
+}
+
+/// The desktop Save dialog's filter for a GIS file name, when it is one.
+pub fn gis_save_filter(name: &str) -> Option<(&'static str, &'static str)> {
+    let ext = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    Some(match ext.as_str() {
+        "kmz" => ("Google Earth (KMZ)", "kmz"),
+        "kml" => ("KML", "kml"),
+        "geojson" => ("GeoJSON", "geojson"),
+        "zip" => ("Zipped shapefile (ZIP)", "zip"),
+        "shp" => ("Shapefile (SHP)", "shp"),
+        "csv" => ("CSV points", "csv"),
+        _ => return None,
+    })
+}
+
+/// Import a GIS file into the drawing shown (a new one when none is open), and zoom to it.
+fn import_now(app: &mut CadApp, p: Value) -> Result<Value, String> {
+    if app.session.doc().is_err() {
+        app.run("new", json!({}))?;
+        app.ui.start_tab = false;
+    }
+    let r = app.run("gisimport", p);
+    match &r {
+        Ok(v) => {
+            app.canvas.zoom_pending = true;
+            app.set_status(crate::tf!("Imported {n} objects", n = v["objects"].to_string()));
+        }
+        Err(e) => app.open_failed(e.clone()),
+    }
+    r
+}
+
+/// File ▸ Open and window drops on the desktop (CADCraft's `open_path`): true when it was a GIS file.
+pub fn open_gis_path(app: &mut CadApp, path: &std::path::Path) -> bool {
+    let Some(text) = path.to_str().filter(|t| is_gis_file(t)) else { return false };
+    let _ = import_now(app, json!({ "path": text }));
+    true
+}
+
+/// The browser's picker and drops (CADCraft's `open_bytes`): true when it was a GIS file.
+pub fn open_gis_bytes(app: &mut CadApp, name: &str, bytes: &[u8]) -> bool {
+    if !is_gis_file(name) {
+        return false;
+    }
+    let _ = import_now(app, json!({ "name": name, "data": cadcraft_engine::cmd::file::base64_encode(bytes) }));
+    true
+}
+
+#[derive(Clone, Debug)]
+struct Gis {
+    /// The drawing's system as last read, and the built-in ones.
+    current: Option<Value>,
+    systems: Vec<(String, String)>,
+    loaded: bool,
+    chosen: String,
+    proj4: String,
+    convert_from: String,
+    convert_to: String,
+    converted: Option<String>,
+    reproject_to: String,
+    // Import
+    import_from: String,
+    import_layer: String,
+    layer_field: String,
+    swap_xy: bool,
+    // Export
+    format: usize,
+    scope: usize,
+    export_layers: Vec<String>,
+    export_to: String,
+    clamp: bool,
+    // Attributes
+    fields: Vec<(String, String)>,
+    removed: Vec<String>,
+    shown_for: Vec<String>,
+    many: usize,
+    query_field: String,
+    query_op: usize,
+    query_value: String,
+    label_text: String,
+}
+
+impl Default for Gis {
+    fn default() -> Self {
+        Self {
+            current: None,
+            systems: Vec::new(),
+            loaded: false,
+            chosen: "EPSG:2136".into(),
+            proj4: String::new(),
+            convert_from: String::new(),
+            convert_to: "EPSG:4326".into(),
+            converted: None,
+            reproject_to: "EPSG:32630".into(),
+            import_from: String::new(),
+            import_layer: String::new(),
+            layer_field: String::new(),
+            swap_xy: false,
+            format: 0,
+            scope: 0,
+            export_layers: Vec::new(),
+            export_to: String::new(),
+            clamp: true,
+            fields: Vec::new(),
+            removed: Vec::new(),
+            shown_for: Vec::new(),
+            many: 0,
+            query_field: String::new(),
+            query_op: 0,
+            query_value: String::new(),
+            label_text: "{NAME}".into(),
+        }
+    }
+}
+
+/// The drawing's system and the built-in ones, read once per visit (and after a change).
+fn refresh_crs(app: &mut CadApp, g: &mut Gis) {
+    if g.loaded || !has_doc(app) {
+        return;
+    }
+    if let Ok(v) = app.session.execute("crs", &json!({ "list": true })) {
+        g.current = v.get("crs").cloned().filter(|c| !c.is_null());
+        g.systems = v["systems"].as_array().into_iter().flatten().map(|c| (c["id"].as_str().unwrap_or("").to_string(), c["name"].as_str().unwrap_or("").to_string())).collect();
+    }
+    g.loaded = true;
+}
+
+/// A system picker: the built-in ones, "the drawing's" (empty) when `drawing` names it, or any code typed.
+fn system_combo(ui: &mut egui::Ui, salt: &str, value: &mut String, systems: &[(String, String)], drawing: Option<&str>) {
+    let shown = if value.is_empty() {
+        drawing.map_or_else(|| crate::tl!("(none)").to_string(), str::to_string)
+    } else {
+        systems.iter().find(|(id, _)| id == value).map_or_else(|| value.clone(), |(id, name)| format!("{id}  {name}"))
+    };
+    // As wide as the panel lets it be, the name cut short rather than run past the edge.
+    let width = (ui.available_width() - 24.0).clamp(120.0, 260.0);
+    egui::ComboBox::from_id_salt(salt).width(width).truncate().selected_text(shown).show_ui(ui, |ui| {
+        if let Some(d) = drawing {
+            ui.selectable_value(value, String::new(), d);
+        }
+        for (id, name) in systems {
+            ui.selectable_value(value, id.clone(), format!("{id}  {name}"));
+        }
+    });
+}
+
+/// Degrees typed as a decimal or as D M S with an optional hemisphere (5 19 57.12 N, 1°36'W).
+fn degrees(text: &str) -> Option<f64> {
+    let t = text.trim().to_ascii_uppercase();
+    let neg = t.ends_with('S') || t.ends_with('W') || t.starts_with('-');
+    let body: String = t.chars().map(|c| if c.is_ascii_digit() || c == '.' { c } else { ' ' }).collect();
+    let nums: Vec<f64> = body.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+    let v = match nums.as_slice() {
+        [d] => *d,
+        [d, m] => d + m / 60.0,
+        [d, m, s, ..] => d + m / 60.0 + s / 3600.0,
+        [] => return None,
+    };
+    Some(if neg { -v } else { v })
+}
+
+fn crs_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut g = std::mem::take(&mut st.gis);
+    let mut c = std::mem::take(&mut st.cogo);
+    refresh_crs(app, &mut g);
+    let current_id = g.current.as_ref().and_then(|c| c["id"].as_str()).map(str::to_string);
+    let current_name = g.current.as_ref().map(|c| format!("{}  {}", c["id"].as_str().unwrap_or(""), c["name"].as_str().unwrap_or("")));
+    ui.label(RichText::new(crate::tl!("The drawing's system")).color(t.text_dim));
+    ui.label(RichText::new(current_name.clone().unwrap_or_else(|| crate::tl!("None set").to_string())).strong());
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        system_combo(ui, "xpress-crs-set", &mut g.chosen, &g.systems, None);
+    });
+    ui.horizontal(|ui| {
+        ui.label(crate::tl!("or proj4"));
+        ui.add(egui::TextEdit::singleline(&mut g.proj4).hint_text("+proj=tmerc …").desired_width((ui.available_width() - 4.0).clamp(100.0, 220.0)));
+    });
+    if ui.add_enabled(has_doc(app), egui::Button::new(crate::tl!("Set the drawing's system"))).on_hover_text(crate::tl!("Says what system the drawing's coordinates are in. It does not move anything.")).clicked() {
+        let set = if g.proj4.trim().is_empty() { g.chosen.clone() } else { g.proj4.trim().to_string() };
+        run(app, st, "crs", json!({ "set": set }), |v| crate::tf!("Set to {id}", id = v["crs"]["id"].as_str().unwrap_or("").to_string()));
+        g.loaded = false;
+    }
+    ui.separator();
+    ui.label(RichText::new(crate::tl!("Convert a point")).strong());
+    let geographic_from = g.convert_from.is_empty() && g.current.as_ref().is_some_and(|c| c["geographic"].as_bool() == Some(true))
+        || ["EPSG:4326", "EPSG:4168"].contains(&g.convert_from.as_str());
+    egui::Grid::new("xpress-convert").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+        grid_row(ui, crate::tl!("From"), |ui| system_combo(ui, "xpress-convert-from", &mut g.convert_from, &g.systems, current_name.as_deref()));
+        grid_row(ui, crate::tl!("To"), |ui| system_combo(ui, "xpress-convert-to", &mut g.convert_to, &g.systems, current_name.as_deref()));
+    });
+    if geographic_from {
+        note(ui, t, crate::tl!("Longitude in E, latitude in N: decimal degrees or D M S with W or S (1 36 00 W)."));
+    }
+    point_fields(app, ui, crate::tl!("Point"), Slot::Convert, &mut c, false, t);
+    if ui.add_enabled(has_doc(app), egui::Button::new(crate::tl!("Convert"))).clicked() {
+        let read = |s: &str| if geographic_from { degrees(s) } else { s.trim().parse().ok() };
+        match (read(&c.convert.e), read(&c.convert.n)) {
+            (Some(e), Some(n)) => {
+                let mut p = json!({ "points": [[e, n]] });
+                if !g.convert_from.is_empty() {
+                    p["from"] = json!(g.convert_from);
+                }
+                if !g.convert_to.is_empty() {
+                    p["to"] = json!(g.convert_to);
+                }
+                if let Some(v) = run(app, st, "crs.convert", p, |_| String::new()) {
+                    let q = &v["points"][0];
+                    g.converted = Some(match v["dms"].get(0) {
+                        Some(d) => format!("{}  {}\n{:.8}  {:.8}", d[0].as_str().unwrap_or(""), d[1].as_str().unwrap_or(""), q[1].as_f64().unwrap_or(0.0), q[0].as_f64().unwrap_or(0.0)),
+                        None => format!("E {:.3}  N {:.3}", q[0].as_f64().unwrap_or(0.0), q[1].as_f64().unwrap_or(0.0)),
+                    });
+                    st.said = None;
+                }
+            }
+            _ => st.said = Some((false, crate::tl!("Give both coordinates").to_string())),
+        }
+    }
+    if let Some(r) = &g.converted {
+        ui.label(RichText::new(r).monospace().strong());
+    }
+    ui.separator();
+    ui.label(RichText::new(crate::tl!("Move the drawing to another system")).strong());
+    ui.horizontal(|ui| system_combo(ui, "xpress-reproject", &mut g.reproject_to, &g.systems, None));
+    note(ui, t, crate::tl!("Every point, line, text and block is moved, and sizes scaled (feet to metres). Arcs, ellipses, splines and hatches are left: redraw them."));
+    if ui.add_enabled(has_doc(app) && current_id.is_some(), egui::Button::new(crate::tl!("Move the drawing"))).clicked() {
+        run(app, st, "crs.reproject", json!({ "to": g.reproject_to }), |v| {
+            crate::tf!("Moved {n} objects to {to}", n = v["moved"].to_string(), to = v["to"].as_str().unwrap_or("").to_string())
+        });
+        g.loaded = false;
+    }
+    st.gis = g;
+    st.cogo = c;
+}
+
+fn import_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut g = std::mem::take(&mut st.gis);
+    refresh_crs(app, &mut g);
+    note(ui, t, crate::tl!("Shapefiles (.shp with its .dbf and .prj, or zipped), GeoJSON, KML, KMZ and CSV points. Fields become the objects' attributes."));
+    egui::Grid::new("xpress-import").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+        grid_row(ui, crate::tl!("The file's system"), |ui| system_combo(ui, "xpress-import-from", &mut g.import_from, &g.systems, Some(crate::tl!("As the file says"))));
+        grid_row(ui, crate::tl!("Layer"), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut g.import_layer).hint_text(crate::tl!("from the file")).desired_width(140.0));
+        });
+        grid_row(ui, crate::tl!("Layer from field"), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut g.layer_field).hint_text(crate::tl!("optional")).desired_width(140.0));
+        });
+        grid_row(ui, crate::tl!("CSV is N, E"), |ui| {
+            ui.checkbox(&mut g.swap_xy, "");
+        });
+    });
+    let mut p = json!({});
+    if !g.import_from.is_empty() {
+        p["from"] = json!(g.import_from);
+    }
+    if !g.import_layer.trim().is_empty() {
+        p["layer"] = json!(g.import_layer.trim());
+    }
+    if !g.layer_field.trim().is_empty() {
+        p["layerField"] = json!(g.layer_field.trim());
+    }
+    p["swapXY"] = json!(g.swap_xy);
+    if g.current.is_none() {
+        note(ui, t, crate::tl!("The drawing has no coordinate system. A file on a grid gives it the file's; an empty drawing given latitude and longitude takes the UTM zone they lie in. Otherwise set one first (Coordinate System)."));
+    }
+    ui.add_space(6.0);
+    if ui.button(RichText::new(crate::tl!("Choose a file…")).strong()).clicked() {
+        let opts = p.clone();
+        let asked = app.pick_then_open(crate::Pick::Open, move |app, path| {
+            let mut q = opts;
+            q["path"] = json!(path);
+            import_now(app, q)
+        });
+        match asked {
+            Some(Ok(v)) if !v.is_null() => st.said = Some((true, crate::tf!("Imported {n} objects", n = v["objects"].to_string()))),
+            Some(Err(e)) => st.said = Some((false, e)),
+            Some(Ok(_)) => {}
+            None => st.said = Some((true, crate::tl!("Drop the file on the drawing, or open it with File ▸ Open.").to_string())),
+        }
+        g.loaded = false;
+    }
+    note(ui, t, crate::tl!("Or drop the file on the drawing."));
+    st.gis = g;
+}
+
+const FORMATS: [(&str, &str); 5] = [("kmz", "Google Earth (KMZ)"), ("kml", "KML"), ("shp", "Shapefile"), ("geojson", "GeoJSON"), ("csv", "CSV points")];
+
+fn export_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut g = std::mem::take(&mut st.gis);
+    refresh_crs(app, &mut g);
+    let current_name = g.current.as_ref().map(|c| format!("{}  {}", c["id"].as_str().unwrap_or(""), c["name"].as_str().unwrap_or("")));
+    egui::Grid::new("xpress-export").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+        grid_row(ui, crate::tl!("Format"), |ui| {
+            egui::ComboBox::from_id_salt("xpress-export-format").selected_text(FORMATS[g.format.min(4)].1).show_ui(ui, |ui| {
+                for (i, (_, name)) in FORMATS.iter().enumerate() {
+                    ui.selectable_value(&mut g.format, i, *name);
+                }
+            });
+        });
+        let fixed = g.format <= 1;
+        grid_row(ui, crate::tl!("System"), |ui| {
+            if fixed {
+                ui.label(crate::tl!("WGS 84 (Google Earth)"));
+            } else {
+                system_combo(ui, "xpress-export-to", &mut g.export_to, &g.systems, current_name.as_deref().or(Some(crate::tl!("as drawn"))));
+            }
+        });
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.radio_value(&mut g.scope, 0, crate::tl!("Layers that are on"));
+        ui.radio_value(&mut g.scope, 1, crate::tl!("Selection"));
+        ui.radio_value(&mut g.scope, 2, crate::tl!("Layers"));
+    });
+    if g.scope == 2 {
+        layer_ticks(app, ui, "xpress-export-layers", &mut g.export_layers);
+    }
+    if g.format <= 1 {
+        ui.checkbox(&mut g.clamp, crate::tl!("On the ground in Google Earth"));
+    }
+    if g.format <= 1 && g.current.is_none() {
+        note(ui, t, crate::tl!("Set the drawing's coordinate system first: Google Earth needs latitude and longitude."));
+    }
+    ui.add_space(6.0);
+    let (fmt, _) = FORMATS[g.format.min(4)];
+    if ui.add_enabled(has_doc(app), egui::Button::new(RichText::new(crate::tl!("Export…")).strong())).clicked() {
+        let mut p = json!({ "format": fmt, "clamp": g.clamp });
+        match g.scope {
+            1 => p["handles"] = json!(app.session.selection().iter().map(|h| h.hex()).collect::<Vec<_>>()),
+            2 => p["layers"] = json!(g.export_layers),
+            _ => p["handles"] = json!([]),
+        }
+        if g.format > 1 && !g.export_to.is_empty() {
+            p["to"] = json!(g.export_to);
+        }
+        let title = app.session.state().map(|s| s.title.clone()).unwrap_or_default();
+        let stem = std::path::Path::new(&title).file_stem().map_or_else(|| "drawing".to_string(), |s| s.to_string_lossy().to_string());
+        let ext = if fmt == "shp" { "zip" } else { fmt };
+        let name = format!("{stem}.{ext}");
+        let opts = p.clone();
+        let asked = app.pick_then(crate::Pick::Save(name.clone()), move |app, path| {
+            let mut q = opts;
+            q["path"] = json!(path);
+            app.run("gisexport", q)
+        });
+        let done = |v: &Value| crate::tf!("{n} features to {files}", n = v["features"].to_string(), files = v["files"].as_array().map(|f| f.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default());
+        match asked {
+            Some(Ok(v)) if !v.is_null() => st.said = Some((true, done(&v))),
+            Some(Err(e)) => st.said = Some((false, e)),
+            Some(Ok(_)) => {}
+            // No file dialog (the web): the file is downloaded.
+            None => {
+                p["name"] = json!(name);
+                run(app, st, "gisexport", p, done);
+            }
+        }
+    }
+    note(ui, t, crate::tl!("Attributes, layers and colours go with the objects. A shapefile is one file per kind (points, lines, polygons), with a .prj."));
+    st.gis = g;
+}
+
+const OPS: [&str; 9] = ["=", "!=", "<", "<=", ">", ">=", "contains", "starts", "exists"];
+
+fn attributes_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Tokens) {
+    let mut g = std::mem::take(&mut st.gis);
+    let sel: Vec<String> = app.session.selection().iter().map(|h| h.hex()).collect();
+    if sel != g.shown_for {
+        g.shown_for = sel.clone();
+        g.removed.clear();
+        g.fields.clear();
+        g.many = sel.len();
+        if let Some(first) = sel.first()
+            && let Ok(v) = app.session.execute("attributes", &json!({ "handles": [first] }))
+            && let Some(m) = v["objects"][0]["attributes"].as_object()
+        {
+            g.fields = m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect();
+        }
+    }
+    ui.label(RichText::new(crate::tl!("Of the selection")).strong());
+    if sel.is_empty() {
+        note(ui, t, crate::tl!("Select objects to see and edit their attributes."));
+    } else {
+        if g.many > 1 {
+            note(ui, t, &crate::tf!("{n} objects: shown are the first's; what you apply is set on all.", n = g.many.to_string()));
+        }
+        let mut drop = None;
+        // Name and value share what the panel leaves after the remove button.
+        let key_w = 90.0;
+        let value_w = (ui.available_width() - key_w - 40.0).max(80.0);
+        egui::Grid::new("xpress-attrs").num_columns(3).spacing([6.0, 3.0]).striped(true).show(ui, |ui| {
+            for (i, (k, v)) in g.fields.iter_mut().enumerate() {
+                ui.add_sized([key_w, 20.0], egui::TextEdit::singleline(k));
+                ui.add_sized([value_w, 20.0], egui::TextEdit::singleline(v));
+                if ui.small_button("×").on_hover_text(crate::tl!("Remove the field")).clicked() {
+                    drop = Some(i);
+                }
+                ui.end_row();
+            }
+        });
+        if let Some(i) = drop {
+            let (k, _) = g.fields.remove(i);
+            g.removed.push(k);
+        }
+        ui.horizontal(|ui| {
+            if ui.small_button(crate::tl!("Add a field")).clicked() {
+                g.fields.push((format!("FIELD{}", g.fields.len() + 1), String::new()));
+            }
+            if ui.button(RichText::new(crate::tl!("Apply")).strong()).clicked() {
+                let mut set = serde_json::Map::new();
+                for k in &g.removed {
+                    set.insert(k.clone(), Value::Null);
+                }
+                for (k, v) in &g.fields {
+                    if !k.trim().is_empty() {
+                        set.insert(k.trim().to_string(), json!(v));
+                    }
+                }
+                run(app, st, "attributes", json!({ "handles": sel, "set": set }), |v| crate::tf!("Set on {n} objects", n = v["objects"].as_array().map_or(0, Vec::len).to_string()));
+                g.shown_for.clear();
+            }
+        });
+    }
+    ui.separator();
+    ui.label(RichText::new(crate::tl!("Select by attribute")).strong());
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut g.query_field).hint_text(crate::tl!("field")).desired_width(80.0));
+        egui::ComboBox::from_id_salt("xpress-query-op").width(70.0).selected_text(OPS[g.query_op.min(8)]).show_ui(ui, |ui| {
+            for (i, op) in OPS.iter().enumerate() {
+                ui.selectable_value(&mut g.query_op, i, *op);
+            }
+        });
+        ui.add(egui::TextEdit::singleline(&mut g.query_value).hint_text(crate::tl!("value")).desired_width(90.0));
+    });
+    if ui.add_enabled(has_doc(app) && !g.query_field.trim().is_empty(), egui::Button::new(crate::tl!("Select"))).clicked() {
+        let p = json!({ "field": g.query_field.trim(), "op": OPS[g.query_op.min(8)], "value": g.query_value });
+        run(app, st, "attributes.select", p, |v| crate::tf!("{n} selected", n = v["selected"].to_string()));
+    }
+    ui.separator();
+    ui.label(RichText::new(crate::tl!("Label by attribute")).strong());
+    ui.add(egui::TextEdit::singleline(&mut g.label_text).hint_text("{NAME} {AREA}").desired_width(f32::INFINITY));
+    note(ui, t, crate::tl!("Fields in braces; also {AREA}, {LENGTH}, {LAYER}, {HANDLE}. Labels the selection, or every object with attributes."));
+    if ui.add_enabled(has_doc(app) && !g.label_text.trim().is_empty(), egui::Button::new(crate::tl!("Label"))).clicked() {
+        let p = json!({ "text": g.label_text, "handles": sel });
+        run(app, st, "attributes.label", p, |v| crate::tf!("{n} labels", n = v["labels"].to_string()));
+    }
+    st.gis = g;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gis_files_and_degrees() {
+        assert!(is_gis_file("roads.SHP") && is_gis_file("job.kmz") && is_gis_file("pts.csv"));
+        assert!(!is_gis_file("plan.dxf"));
+        assert_eq!(degrees("1 36 00 W"), Some(-1.6));
+        assert!((degrees("5°19'57.12\"N").unwrap() - (5.0 + 19.0 / 60.0 + 57.12 / 3600.0)).abs() < 1e-12);
+        assert_eq!(degrees("-1.6"), Some(-1.6));
+    }
 
     #[test]
     fn pasted_legs_and_next_names() {
