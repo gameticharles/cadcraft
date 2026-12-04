@@ -34,6 +34,15 @@ runs:
       shell: bash
       run: python3 recipe/xpress/transform.py src
 
+    # The extension's crates (xpress/extension.toml, e.g. spade) are not in CADCraft's Cargo.lock: cargo adds them
+    # and nothing else (every locked version stays), so the builds' --locked then holds.
+    - name: Lock the extension's crates
+      shell: bash
+      working-directory: src
+      run: |
+        cargo metadata --format-version 1 > /dev/null
+        git diff --stat -- Cargo.lock
+
     - name: Build variables
       id: meta
       shell: bash

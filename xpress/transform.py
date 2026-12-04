@@ -54,6 +54,7 @@ class Tree:
 
     def write(self) -> None:
         for rel in self.changed():
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.root / rel).write_text(self.text[rel], encoding="utf-8")
 
 
@@ -241,6 +242,41 @@ def rename(tree: Tree, cfg: dict, fail: Failures) -> int:
 # ----------------------------------------------------------------------------------------------- main
 
 
+def extension(tree: Tree, recipe: Path, fail: Failures) -> list[str]:
+    """CAD Studio's own tools (xpress/extension/): whole files copied into the tree, then the hooks that join them to
+    CADCraft (extension.toml's [[text]] rules). A file CADCraft already has is never overwritten."""
+    root = recipe / "extension" / "files"
+    added: list[str] = []
+    if root.is_dir():
+        for f in sorted(root.rglob("*")):
+            if not f.is_file() or "__pycache__" in f.parts:
+                continue
+            rel = f.relative_to(root).as_posix()
+            if fail.need(tree.get(rel) is None, f"extension: {rel} is already in CADCraft's tree"):
+                tree.text[rel] = f.read_text(encoding="utf-8")
+                tree.original[rel] = ""
+                tree.counts[rel] = 1
+                added.append(rel)
+    hooks = recipe / "extension.toml"
+    if hooks.is_file():
+        rules = tomllib.loads(hooks.read_text(encoding="utf-8"))
+        for t in rules.get("text", []):
+            replace_once(tree, fail, t["file"], t["old"], t["new"], "extension")
+        # Lines added at the end of a file (a translation catalog): none may be in it already.
+        for t in rules.get("append", []):
+            text = tree.get(t["file"])
+            if not fail.need(text is not None, f"extension: {t['file']} is missing"):
+                continue
+            lines = [line for line in t["text"].splitlines() if line.strip()]
+            # A catalog line is "context<TAB>source<TAB>translation": a source already there is a duplicate key.
+            key = (lambda line: line.rsplit("\t", 1)[0] + "\t") if t["file"].endswith(".tsv") else (lambda line: line)
+            have = {key(line) for line in text.splitlines()}
+            there = [line for line in lines if key(line) in have]
+            if fail.need(not there, f"extension: {t['file']} already has {there!r}"):
+                tree.set(t["file"], text.rstrip("\n") + "\n" + "\n".join(lines) + "\n")
+    return added
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("src", type=Path)
@@ -262,9 +298,10 @@ def main() -> int:
     for part in ("fonts", "jobs", "embed", "devices"):
         for t in tomllib.loads((a.recipe / f"{part}.toml").read_text(encoding="utf-8")).get("text", []):
             replace_once(tree, fail, t["file"], t["old"], t["new"], part)
+    added = extension(tree, a.recipe, fail)
 
     changed = tree.changed()
-    print(f"{len(changed)} files changed, {names} names in strings and catalogs")
+    print(f"{len(changed)} files changed ({len(added)} of them CAD Studio's own), {names} names in strings and catalogs")
     if fail:
         print(f"\n{len(fail)} rule(s) did not apply:", file=sys.stderr)
         for f in fail:
@@ -281,7 +318,8 @@ def main() -> int:
         'colours, the name "CAD Studio" in what the app shows, updates left to Xpress Survey, and fonts\n'
         "supplied by Xpress Survey (TrueType/OpenType files in the web build, CADCRAFT_BUNDLED_FONTS on the desktop),\n"
         "SAVEJOB and xpress.state for Xpress Survey's jobs, ?embed for a job's page (no menus, SAVE to the job),\n"
-        "and no larger textures than the device has (phones).\n\n"
+        "no larger textures than the device has (phones), and CAD Studio's own survey and GIS tools (xpress/extension/:\n"
+        "the Survey menu, the Xpress Survey panel and their commands).\n\n"
         + "".join(f"{rel}\n" for rel in changed),
         encoding="utf-8",
     )

@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased (for v0.21.0-xs.2)
+
+- The survey tools extension (`xpress/extension/`, `extension.toml`): CAD Studio's own survey and GIS tools,
+  copied into each CADCraft release with a few anchored hooks. `transform.py` copies the files and applies
+  `[[text]]` and `[[append]]` (catalog lines) hooks; the source step adds the tools' crates to `Cargo.lock`.
+- First tools: CONTOURS (Survey ▸ Terrain ▸ Contours from Points…) and SURFACE.INFO. They work from points,
+  block references, 3D polylines (also kept as breaklines) and polylines with an elevation, using a constrained
+  Delaunay TIN (`spade`) with the site edge's long slivers peeled off. CONTOURS draws minor and major contours
+  as polylines at their elevation on C-TOPO-MINR and C-TOPO-MAJR, smoothed and labelled along the line on
+  C-TOPO-TEXT, with `XPRESS` xdata. The interval is recommended from the relief, and the maths matches Xpress
+  Survey's own (src/survey/topo-engine.ts). A rerun replaces the contours drawn before.
+- The Xpress Survey panel: a dock panel beside Layers and Properties (Survey ▸ Xpress Survey Panel, the toolbar's
+  grid icon). Typing CONTOURS opens it at Contours from Points; scripts and the control channel run the command
+  directly with JSON.
+- A Survey menu between Modify and Window. Its labels are in the Chinese catalog.
+
+## v0.21.0-xs.1 (2026-12-04)
+
+- The recipe follows CADCraft 0.21.0, whose shared code moved to the Craft libraries: the app's name now comes
+  from `os_window.rs`, portable and profile folders are left alone, the update check stays off, and About shows
+  the drawn name. SAVEJOB and `xpress.state` are on CADCraft's touches-no-files list.
+- Linux builds install `libdbus-1-dev`.
+
 ## xs.5 (2026-11-14)
 
 - `devices.toml`: the web build asks the graphics device for no larger textures than it has. eframe asked for

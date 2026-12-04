@@ -1,0 +1,158 @@
+# CAD Studio's own survey and GIS tools: the hooks that join xpress/extension/files/ to CADCraft.
+#
+# The files under extension/files/ are whole files of ours, copied into CADCraft's tree at the same paths (never over
+# one of CADCraft's). The rules below are the only changes to CADCraft's own files: each `old` must occur exactly once,
+# and when CADCraft moves one the build stops and names it. Keep them to one line of ours each where possible.
+#
+# What they join:
+#   crates/engine/src/cmd/xpress.rs (+ xpress/)   the commands (CONTOURS, SURFACE.INFO, …), the Survey menu's items
+#   crates/ui-egui/src/xpress.rs                  the Xpress Survey panel (docked like Layers), opened from Survey
+# The commands run like CADCraft's: from the command line, scripts, LISP (command), the menus and the control channel.
+
+# ---------------------------------------------------------------------------------------------------- engine
+
+[[text]]
+file = "crates/engine/src/cmd.rs"
+old = "\nmod view;\n"
+new = "\nmod view;\npub mod xpress; // CAD Studio: Xpress Survey's tools (xpress/extension.toml)\n"
+
+[[text]]
+file = "crates/engine/src/cmd.rs"
+old = "        v.extend(lisp::specs());\n"
+new = "        v.extend(lisp::specs());\n        v.extend(xpress::specs()); // CAD Studio: Xpress Survey's tools\n"
+
+[[text]]
+file = "crates/engine/Cargo.toml"
+old = "rstar = { version = \"0.13\", default-features = false }\n"
+new = "rstar = { version = \"0.13\", default-features = false }\n# CAD Studio: the survey tools' surfaces (constrained Delaunay; MIT OR Apache-2.0).\nspade = { version = \"=2.15.1\", default-features = false, features = [\"std\"] }\n"
+
+[[text]]
+file = "crates/engine/src/file_access/commands.rs"
+old = "pub const NO_FILES: &[&str] = &[\n"
+new = "pub const NO_FILES: &[&str] = &[\n    // CAD Studio: Xpress Survey's tools read and draw in the drawing only (crates/engine/src/cmd/xpress.rs NO_FILES).\n    \"contours\",\n    \"surface.info\",\n"
+
+# ---------------------------------------------------------------------------------------------------- menus
+
+# A Survey menu between Modify and Window, in the menu bar and in the reference tree the menus are checked against.
+[[text]]
+file = "crates/ui-egui/src/menus.rs"
+old = "\"Modify\", \"Window\", \"Help\"]"
+new = "\"Modify\", \"Survey\", \"Window\", \"Help\"]"
+
+[[text]]
+file = "xtask/data/menu-catalog.txt"
+old = "\nWindow\n"
+new = "\nSurvey\nWindow\n"
+
+[[text]]
+file = "crates/ui-egui/src/menus.rs"
+old = "    (\"ui.dialog.blocks\", \"Blocks\", &[\"Window\", \"Blocks\"], None),\n"
+new = "    (\"ui.dialog.blocks\", \"Blocks\", &[\"Window\", \"Blocks\"], None),\n    (\"ui.panel.survey\", \"Xpress Survey Panel\", &[\"Survey\", \"Xpress Survey Panel\"], None), // CAD Studio\n"
+
+[[text]]
+file = "crates/ui-egui/src/menus.rs"
+old = "    if let Some(r) = crate::blocks_palette::route(app, id, params) {\n"
+new = "    if let Some(r) = crate::xpress::route(app, id, params) {\n        return Some(r); // CAD Studio: the Xpress Survey panel\n    }\n    if let Some(r) = crate::blocks_palette::route(app, id, params) {\n"
+
+# The toolbar's grid icon, after Blocks.
+[[text]]
+file = "crates/ui-egui/src/chrome.rs"
+old = "        (Icon::Blocks, \"ui.dialog.blocks\", \"Blocks\", None),\n"
+new = "        (Icon::Blocks, \"ui.dialog.blocks\", \"Blocks\", None),\n        (Icon::Grid, \"ui.panel.survey\", \"Xpress Survey Panel\", None),\n"
+
+# ---------------------------------------------------------------------------------------------------- the panel
+
+[[text]]
+file = "crates/ui-egui/src/lib.rs"
+old = "pub mod xrefs;\n"
+new = "pub mod xrefs;\npub mod xpress; // CAD Studio: the Xpress Survey panel (xpress/extension.toml)\n"
+
+[[text]]
+file = "crates/ui-egui/src/docking.rs"
+old = "    ExternalRefs,\n    Blocks,\n}"
+new = "    ExternalRefs,\n    Blocks,\n    /// CAD Studio: Xpress Survey's tools.\n    #[serde(rename = \"xpressSurvey\")]\n    Survey,\n}"
+
+[[text]]
+file = "crates/ui-egui/src/docking.rs"
+old = "const EVERY: [Self; 7] = [Self::Canvas, Self::ToolSets, Self::QuickCalc, Self::Layers, Self::Properties, Self::ExternalRefs, Self::Blocks];"
+new = "const EVERY: [Self; 8] = [Self::Canvas, Self::ToolSets, Self::QuickCalc, Self::Layers, Self::Properties, Self::ExternalRefs, Self::Blocks, Self::Survey];"
+
+[[text]]
+file = "crates/ui-egui/src/docking.rs"
+old = "Self::Blocks => \"blocks\","
+new = "Self::Blocks => \"blocks\",\n            Self::Survey => \"xpressSurvey\","
+
+[[text]]
+file = "crates/ui-egui/src/docking.rs"
+old = "Self::Blocks => \"Blocks\","
+new = "Self::Blocks => \"Blocks\",\n            Self::Survey => \"Xpress Survey\","
+
+[[text]]
+file = "crates/ui-egui/src/docking.rs"
+old = "Self::Blocks => Some(Icon::Blocks),"
+new = "Self::Blocks => Some(Icon::Blocks),\n            Self::Survey => Some(Icon::Grid),"
+
+[[text]]
+file = "crates/ui-egui/src/docking.rs"
+old = "pub const ON_DEMAND: &[Self] = &[Self::QuickCalc, Self::Blocks];"
+new = "pub const ON_DEMAND: &[Self] = &[Self::QuickCalc, Self::Blocks, Self::Survey];"
+
+# Docked first beside Layers (as a tab of its group), else below the other palettes.
+[[text]]
+file = "crates/ui-egui/src/docking.rs"
+old = "        Panel::Blocks => &[(Panel::QuickCalc, true)"
+new = "        Panel::Survey => &[(Panel::Blocks, true), (Panel::ExternalRefs, true), (Panel::Properties, true), (Panel::Layers, true)],\n        Panel::Blocks => &[(Panel::QuickCalc, true)"
+
+[[text]]
+file = "crates/ui-egui/src/docking.rs"
+old = "static BLOCKS: PanelGlyph = PanelGlyph(Icon::Blocks);"
+new = "static BLOCKS: PanelGlyph = PanelGlyph(Icon::Blocks);\n        static SURVEY: PanelGlyph = PanelGlyph(Icon::Grid);"
+
+[[text]]
+file = "crates/ui-egui/src/docking.rs"
+old = "Panel::Blocks => Some(&BLOCKS),"
+new = "Panel::Blocks => Some(&BLOCKS),\n            Panel::Survey => Some(&SURVEY),"
+
+[[text]]
+file = "crates/ui-egui/src/docking.rs"
+old = "                    .show(ui, |ui| crate::blocks_palette::section(app, ui));\n            }\n"
+new = "                    .show(ui, |ui| crate::blocks_palette::section(app, ui));\n            }\n            Panel::Survey => {\n                egui::ScrollArea::vertical().id_salt(\"dock-xpress-survey\").auto_shrink([false, false]).show(ui, |ui| crate::xpress::section(app, ui));\n            }\n"
+
+[[text]]
+file = "crates/ui-egui/src/docking.rs"
+old = "Panel::Blocks => (vec2(240.0, 260.0), 720.0),"
+new = "Panel::Blocks | Panel::Survey => (vec2(240.0, 260.0), 720.0),"
+
+# ---------------------------------------------------------------------------------------------------- Chinese
+# Chinese menus and commands must be complete (CADCraft's test); the other languages show English until translated.
+
+[[append]]
+file = "crates/ui-egui/src/i18n/zh.tsv"
+text = """
+	Survey	测量
+	Terrain	地形
+	Contours from Points...	由点生成等高线...
+	Contours from Points	由点生成等高线
+	Surface Information	曲面信息
+	Xpress Survey Panel	Xpress Survey 面板
+	Xpress Survey	Xpress Survey
+	Points from	点来源
+	Selection or all	选择集或全部
+	Read the surface	读取曲面
+	Points	点
+	Triangles	三角形
+	Breaklines	特征线
+	Elevations	高程
+	Plan area	平面面积
+	Surface area	曲面面积
+	Interval	等高距
+	Major every	计曲线间隔
+	Smoothing	平滑
+	Label major contours	标注计曲线
+	Label height	标注高度
+	Auto	自动
+	Replace earlier contours	替换先前的等高线
+	Draw contours	绘制等高线
+	{n} contours at {levels} levels, {labels} labels	{n} 条等高线，{levels} 个高程，{labels} 个标注
+	Points, block references, 3D polyline vertices and polylines with an elevation. 3D polylines are kept as breaklines.	点、块参照、三维多段线顶点及有标高的多段线。三维多段线作为特征线保留。
+"""

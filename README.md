@@ -20,6 +20,8 @@ never needs a rebase. CADCraft's own branches are kept as forked and are not bui
 | `xpress/jobs.toml` | SAVEJOB and `xpress.state`, for drawings opened from Xpress Survey's jobs |
 | `xpress/embed.toml` | `?embed`: CAD Studio inside a job's page (no menus, SAVE to the job), and xdata in queries |
 | `xpress/devices.toml` | No larger textures than the device has, so phones that report less still start |
+| `xpress/extension/files/` | CAD Studio's own survey and GIS tools: whole files of ours (engine commands, the Xpress Survey panel), copied in |
+| `xpress/extension.toml` | The hooks joining them to CADCraft (command list, Survey menu, the panel's dock entry, Chinese labels) |
 | `xpress/transform.py` | Applies them all to a CADCraft checkout; fails when any rule finds nothing to change |
 | `.github/workflows/build.yml` | Builds the web zip and the desktop programs, and publishes a release |
 | `.github/workflows/sync.yml` | Each Monday, builds CADCraft's latest release if it has no CAD Studio build yet |
@@ -51,7 +53,23 @@ cd cadcraft-src && cargo run --release -p cadcraft
 
 Python 3.11 or newer. When a new CADCraft release moves something the recipe changes, the
 transform names each rule it could not place and changes nothing; update the rule in
-`brand.toml` or `rename.toml`.
+`brand.toml` or `rename.toml` (or the hook in `extension.toml`).
+
+## The survey tools (extension)
+
+CAD Studio's survey and GIS tools are ours, not CADCraft's, and ride on every CADCraft release:
+
+- Our code lives as whole files under `xpress/extension/files/`, at the paths they take in CADCraft's tree
+  (`crates/engine/src/cmd/xpress/…` for commands, `crates/ui-egui/src/xpress.rs` for the panel). The transform
+  copies them in and refuses to overwrite a file CADCraft has.
+- `extension.toml` holds the few one-line hooks into CADCraft's own files, each matched exactly once like every
+  other rule. When CADCraft moves one, the build stops and names it.
+- The crates the tools use (`spade` for surfaces) are added to CADCraft's `Cargo.lock` by the source step, which
+  keeps every version CADCraft locked.
+- A change in an API we use fails the compile, so a release never ships with a broken tool.
+
+When CADCraft ships its planned plug-in API (Rust compiled to WebAssembly), the tools can move to it and the
+hooks go.
 
 ## Licence
 
