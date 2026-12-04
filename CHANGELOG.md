@@ -1,6 +1,57 @@
 # Changelog
 
-## Unreleased (for v0.21.0-xs.2)
+## Unreleased
+
+- Phase 5, field to finish (Survey ▸ Points ▸ Field to Finish…, and the panel's Points tools):
+  - FIELDTOFINISH (F2F, XF2F): surveyed shots with field codes, from a points file (P,E,N,Z,code, or with a
+    header) or pasted, become points on their layers, symbols, labels and linework, as Xpress Survey draws them.
+    It uses Xpress Survey's code library (src/survey/f2f.ts): the same layers, colours and symbols, and the same
+    line commands as its line builder (src/survey/topo.ts). Those are a line number after the code (KR1, KR2),
+    B/E/C, RECT (the fourth corner squared from three), JOG (right-angle steps), JPN (join to a shot) and
+    PC … PT or 3PT arcs through the shots. Several codes on one shot are separated by `/`.
+  - A code goes to the key with the longest matching prefix. So TRK1 is a track, not a tree for `TR*`: Xpress
+    Survey sorts whole patterns by length, and its TRK shots go to the trees. Each code on a multi-coded shot
+    runs its own line commands.
+  - The shots are POINTs with their name and code as attributes. Lines on breakline layers are 3D polylines
+    that CONTOURS and VOLUMES keep as edges. Inverts, roofs, eaves and cables stay out of surfaces. Symbols are
+    references to the `XS-SYM-<symbol>` blocks Xpress Survey's drawings use, sized for the plan scale (1:500).
+    Labels give the name, the height and optionally the code. A rerun replaces what the last run drew.
+  - Codes that no key matches get a layer of their own: points, or a line when the code has a line command.
+    Code library files (Carlson .fld, Trimble .fxl and the like) are not read yet. Custom keys can be given to
+    the command.
+
+## v0.21.0-xs.3 (2026-12-04)
+
+- Phase 4, GIS (Survey ▸ GIS and Survey ▸ Data, and the panel's GIS tools):
+  - CRS (XCRS): the drawing's coordinate system. It is kept in the description of an off, unplotted layer
+    `XPRESS-CRS`, so it goes with the drawing through DXF and DWG, AutoCAD included. Built in are Xpress Survey's
+    systems, with the same proj4 definitions as its `src/survey/crs.ts` (Ghana National Grid in Gold Coast feet,
+    Accra TM 1 NW, Accra and WGS 84 latitude and longitude), every WGS 84 UTM zone, and Web Mercator. Any other
+    system is given as a proj4 definition. Transformations use `proj4rs`, and heights are never changed.
+  - CRS.CONVERT (XCONVERT): points from one system to another, with latitude and longitude also in D°M'S".
+  - CRS.REPROJECT (XREPROJECT): the drawing, or the objects given, moved to another system point by point.
+    Polyline arc segments stay arcs through their moved ends. Circles, text and blocks are scaled by the
+    systems' scale at their centre or insertion point. Other objects (plain arcs, ellipses, hatches) are left
+    where they are and counted in the result.
+  - GISIMPORT (XIMPORT, SHPIN, KMLIN): GeoJSON, KML, KMZ, shapefiles (a .shp with its .dbf and .prj, or zipped)
+    and CSV points. Each file is moved from its own system (its .prj, or WGS 84 for GeoJSON and KML) to the
+    drawing's. An empty drawing with no system takes the data's UTM zone. The objects go on a layer named after
+    the file, or one layer per value of a field, and the file's fields become their attributes. Opening, or
+    dropping, one of these files imports it into the drawing shown, on the desktop and on the web.
+  - GISEXPORT (XEXPORT, SHPOUT, KMLOUT, GOOGLEEARTH): the layers that are on, the selection, or chosen layers, out
+    to the same formats with their attributes, layers and colours. KML and KMZ are in WGS 84 for Google Earth,
+    optionally clamped to the ground, and so is GeoJSON unless another system is asked for. Shapefiles are one
+    per kind (points, lines, polygons) with a .prj, or zipped.
+  - ATTRIBUTES (XATTR), ATTRIBUTES.SELECT (XQUERY) and ATTRIBUTES.LABEL (XLABEL): named fields on any object,
+    kept as `XPRESSGIS` xdata so they survive DXF and DWG and copying. You can read, set and remove them,
+    select objects by a field (numbers compare as numbers), and label each object from a template such as
+    `{NAME} {AREA}`, where AREA, LENGTH, LAYER and HANDLE are worked out.
+  - Checked against GDAL and proj4js: points converted to UTM 30N and to the Ghana grid agree to the millimetre.
+    Files GDAL wrote land where GDAL puts them, and GDAL reads back what CAD Studio writes, every vertex
+    unchanged.
+  - The panel's coordinate-system pickers and attribute rows fit the panel's width.
+
+## v0.21.0-xs.2 (2026-12-04)
 
 - The survey tools extension (`xpress/extension/`, `extension.toml`): CAD Studio's own survey and GIS tools,
   copied into each CADCraft release with a few anchored hooks. `transform.py` copies the files and applies
@@ -64,51 +115,6 @@
     line.
   - COGO lines, labels and reports, and points with no height, are never read into a surface. A point set with a
     height is (xdata `pt:cogo`, as Xpress Survey's shots).
-- Phase 4, GIS (Survey ▸ GIS and Survey ▸ Data, and the panel's GIS tools):
-  - CRS (XCRS): the drawing's coordinate system. It is kept in the description of an off, unplotted layer
-    `XPRESS-CRS`, so it goes with the drawing through DXF and DWG, AutoCAD included. Built in are Xpress Survey's
-    systems, with the same proj4 definitions as its `src/survey/crs.ts` (Ghana National Grid in Gold Coast feet,
-    Accra TM 1 NW, Accra and WGS 84 latitude and longitude), every WGS 84 UTM zone, and Web Mercator. Any other
-    system is given as a proj4 definition. Transformations use `proj4rs`, and heights are never changed.
-  - CRS.CONVERT (XCONVERT): points from one system to another, with latitude and longitude also in D°M'S".
-  - CRS.REPROJECT (XREPROJECT): the drawing, or the objects given, moved to another system point by point.
-    Polyline arc segments stay arcs through their moved ends. Circles, text and blocks are scaled by the
-    systems' scale at their centre or insertion point. Other objects (plain arcs, ellipses, hatches) are left
-    where they are and counted in the result.
-  - GISIMPORT (XIMPORT, SHPIN, KMLIN): GeoJSON, KML, KMZ, shapefiles (a .shp with its .dbf and .prj, or zipped)
-    and CSV points. Each file is moved from its own system (its .prj, or WGS 84 for GeoJSON and KML) to the
-    drawing's. An empty drawing with no system takes the data's UTM zone. The objects go on a layer named after
-    the file, or one layer per value of a field, and the file's fields become their attributes. Opening, or
-    dropping, one of these files imports it into the drawing shown, on the desktop and on the web.
-  - GISEXPORT (XEXPORT, SHPOUT, KMLOUT, GOOGLEEARTH): the layers that are on, the selection, or chosen layers, out
-    to the same formats with their attributes, layers and colours. KML and KMZ are in WGS 84 for Google Earth,
-    optionally clamped to the ground, and so is GeoJSON unless another system is asked for. Shapefiles are one
-    per kind (points, lines, polygons) with a .prj, or zipped.
-  - ATTRIBUTES (XATTR), ATTRIBUTES.SELECT (XQUERY) and ATTRIBUTES.LABEL (XLABEL): named fields on any object,
-    kept as `XPRESSGIS` xdata so they survive DXF and DWG and copying. You can read, set and remove them,
-    select objects by a field (numbers compare as numbers), and label each object from a template such as
-    `{NAME} {AREA}`, where AREA, LENGTH, LAYER and HANDLE are worked out.
-  - Checked against GDAL and proj4js: points converted to UTM 30N and to the Ghana grid agree to the millimetre.
-    Files GDAL wrote land where GDAL puts them, and GDAL reads back what CAD Studio writes, every vertex
-    unchanged.
-  - The panel's coordinate-system pickers and attribute rows fit the panel's width.
-- Phase 5, field to finish (Survey ▸ Points ▸ Field to Finish…, and the panel's Points tools):
-  - FIELDTOFINISH (F2F, XF2F): surveyed shots with field codes, from a points file (P,E,N,Z,code, or with a
-    header) or pasted, become points on their layers, symbols, labels and linework, as Xpress Survey draws them.
-    It uses Xpress Survey's code library (src/survey/f2f.ts): the same layers, colours and symbols, and the same
-    line commands as its line builder (src/survey/topo.ts). Those are a line number after the code (KR1, KR2),
-    B/E/C, RECT (the fourth corner squared from three), JOG (right-angle steps), JPN (join to a shot) and
-    PC … PT or 3PT arcs through the shots. Several codes on one shot are separated by `/`.
-  - A code goes to the key with the longest matching prefix. So TRK1 is a track, not a tree for `TR*`: Xpress
-    Survey sorts whole patterns by length, and its TRK shots go to the trees. Each code on a multi-coded shot
-    runs its own line commands.
-  - The shots are POINTs with their name and code as attributes. Lines on breakline layers are 3D polylines
-    that CONTOURS and VOLUMES keep as edges. Inverts, roofs, eaves and cables stay out of surfaces. Symbols are
-    references to the `XS-SYM-<symbol>` blocks Xpress Survey's drawings use, sized for the plan scale (1:500).
-    Labels give the name, the height and optionally the code. A rerun replaces what the last run drew.
-  - Codes that no key matches get a layer of their own: points, or a line when the code has a line command.
-    Code library files (Carlson .fld, Trimble .fxl and the like) are not read yet. Custom keys can be given to
-    the command.
 
 ## v0.21.0-xs.1 (2026-12-04)
 
