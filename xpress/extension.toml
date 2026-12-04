@@ -29,7 +29,7 @@ new = "rstar = { version = \"0.13\", default-features = false }\n# CAD Studio: t
 [[text]]
 file = "crates/engine/src/file_access/commands.rs"
 old = "pub const NO_FILES: &[&str] = &[\n"
-new = "pub const NO_FILES: &[&str] = &[\n    // CAD Studio: Xpress Survey's tools read and draw in the drawing only (crates/engine/src/cmd/xpress.rs NO_FILES).\n    \"contours\",\n    \"surface.info\",\n"
+new = "pub const NO_FILES: &[&str] = &[\n    // CAD Studio: Xpress Survey's tools read and draw in the drawing only (crates/engine/src/cmd/xpress.rs NO_FILES).\n    \"contours\",\n    \"surface.info\",\n    \"spotheights\",\n    \"gridheights\",\n    \"volumes\",\n    \"profile\",\n    \"xsections\",\n"
 
 # ---------------------------------------------------------------------------------------------------- menus
 
@@ -97,11 +97,16 @@ file = "crates/ui-egui/src/docking.rs"
 old = "pub const ON_DEMAND: &[Self] = &[Self::QuickCalc, Self::Blocks];"
 new = "pub const ON_DEMAND: &[Self] = &[Self::QuickCalc, Self::Blocks, Self::Survey];"
 
-# Docked first beside Layers (as a tab of its group), else below the other palettes.
+# Opened first as a tab beside Properties (the panel needs the column's height), else beside Layers or the others.
 [[text]]
 file = "crates/ui-egui/src/docking.rs"
 old = "        Panel::Blocks => &[(Panel::QuickCalc, true)"
-new = "        Panel::Survey => &[(Panel::Blocks, true), (Panel::ExternalRefs, true), (Panel::Properties, true), (Panel::Layers, true)],\n        Panel::Blocks => &[(Panel::QuickCalc, true)"
+new = "        Panel::Survey => &[(Panel::Properties, true), (Panel::Layers, true), (Panel::ExternalRefs, true), (Panel::Blocks, true)],\n        Panel::Blocks => &[(Panel::QuickCalc, true)"
+
+[[text]]
+file = "crates/ui-egui/src/docking.rs"
+old = "        return vec![Action::open_at(panel, anchor, DockPlacement::group(below, None))];"
+new = "        // CAD Studio: the Xpress Survey panel opens as a tab of its neighbour's group.\n        let placement = if panel == Panel::Survey { DockPlacement::tab(None) } else { DockPlacement::group(below, None) };\n        return vec![Action::open_at(panel, anchor, placement)];"
 
 [[text]]
 file = "crates/ui-egui/src/docking.rs"
@@ -155,4 +160,57 @@ text = """
 	Draw contours	绘制等高线
 	{n} contours at {levels} levels, {labels} labels	{n} 条等高线，{levels} 个高程，{labels} 个标注
 	Points, block references, 3D polyline vertices and polylines with an elevation. 3D polylines are kept as breaklines.	点、块参照、三维多段线顶点及有标高的多段线。三维多段线作为特征线保留。
+	A pad	平台
+	A share keeps the highest and lowest points first, spread out, as Xpress Survey's plans do.	按比例标注时先保留最高和最低点，并均匀分布，与 Xpress Survey 图纸一致。
+	A surface on other layers	其他图层上的曲面
+	Along	沿线
+	Also a design surface	同时绘制设计曲面
+	Balance the pad	平衡平台标高
+	Balanced at {z}	平衡标高 {z}
+	Compute volumes	计算土方量
+	Cross Sections	横断面
+	Cross Sections...	横断面...
+	Cross at each point	每点画十字
+	Cut {cut}, fill {fill}	挖方 {cut}，填方 {fill}
+	Decimals	小数位数
+	Design	设计
+	Draw the cross sections	绘制横断面
+	Draw the grid of heights	绘制高程格网
+	Draw the profile	绘制纵断面
+	Drawing units	图形单位
+	Earthwork Volumes	土方量
+	Earthwork Volumes...	土方量...
+	Every	间隔
+	Falling toward (°)	坡向 (°)
+	Fill	填方
+	Fill factor	填方系数
+	Find the pad level where cut equals fill × the fill factor	求挖方等于填方 × 填方系数时的平台标高
+	Gold Coast feet, heights in metres	黄金海岸英尺，高程为米
+	Grade %	坡度 %
+	Grid of Heights	高程格网
+	Grid of Heights...	高程格网...
+	Ground from	地面来源
+	Label	标注
+	Label spot heights	标注高程点
+	Metres	米
+	Net	净量
+	Pad level	平台标高
+	Profile	纵断面
+	Profile...	纵断面...
+	Sections across	每行断面数
+	Select the polyline or line to follow, then Use selected.	选择要沿用的多段线或直线，然后点击“使用所选”。
+	Spacing	间距
+	Spot Heights	高程点
+	Spot Heights...	高程点...
+	Use selected	使用所选
+	Vertical exaggeration	竖向放大
+	Whole drawing	整个图形
+	none	无
+	{len} long, drawn beside the surface (MOVE it where you want it)	长 {len}，已绘制在曲面旁（可用 MOVE 移到所需位置）
+	{n} nodes every {spacing}	{n} 个格网点，间距 {spacing}
+	{n} of {of} points labelled	已标注 {of} 个点中的 {n} 个
+	{n} sections	{n} 个断面
+	20%	20%
+	50%	50%
+	70%	70%
 """

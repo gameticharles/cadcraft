@@ -15,6 +15,27 @@
   grid icon). Typing CONTOURS opens it at Contours from Points; scripts and the control channel run the command
   directly with JSON.
 - A Survey menu between Modify and Window. Its labels are in the Chinese catalog.
+- Phase 2, terrain (Survey ▸ Terrain, and tools in the panel):
+  - VOLUMES (CUTFILL): cut and fill between the ground and either a level or sloped pad, or a second surface
+    on other layers. It works inside a closed-polyline boundary or over the whole surface, with a fill factor.
+    Units are drawing units, metres, or Gold Coast feet on the grid with heights in metres. The depth surface
+    is flat on every triangle (a second surface is overlaid edge for edge), so every prism is exact, including
+    triangles split on the zero line. It also finds the balancing pad level, draws the daylight line on
+    C-TOPO-DAYL, and puts a report left of the site on C-TOPO-VOLS. On the sample topo job, plan area, net
+    volume and balanced level match Xpress Survey's topo-3d.ts. Cut and fill each come out 296.6 m³ lower,
+    because Xpress Survey splits mixed triangles by proportion.
+  - SPOTHEIGHTS: elevation labels on C-TOPO-SPOT, thinned to 70/50/20% the way Xpress Survey thins them,
+    with optional crosses.
+  - GRIDHEIGHTS: a cross and elevation at each node of a round-spaced grid read from the surface, inside a
+    boundary if given, on C-TOPO-GRID.
+  - PROFILE: a long section along a polyline or line, read where it crosses each triangle, so the drawn ground
+    line is exact. It has a gridded frame at a vertical exaggeration, chainage, ground-level and design-level
+    bands, and an optional design surface. It is drawn right of the site on C-PROF-*, and a rerun replaces the
+    same line's profile.
+  - XSECTIONS: cross sections square to the line at a regular chainage, drawn as a sheet below the site on
+    C-SECT-*, with the section lines and chainages on the plan.
+- The panel opens as a tab beside Properties, so it has the column's height. Tools that take a picked line
+  read the whole drawing (or layers), since picking selects the line.
 
 ## v0.21.0-xs.1 (2026-12-04)
 

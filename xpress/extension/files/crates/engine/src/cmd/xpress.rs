@@ -10,7 +10,11 @@
 
 mod contours;
 mod out;
+mod profile;
+mod sample;
+mod spots;
 mod surface;
+mod volume;
 
 use super::CommandSpec;
 
@@ -28,8 +32,40 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Survey", "Terrain", "Surface Information"])
             .params(surface::INFO_PARAMS)
             .noundo(),
+        CommandSpec::new("spotheights", "Spot Heights...", spots::run_spots)
+            .menu(&["Survey", "Terrain", "Spot Heights..."])
+            .alias(&["xspot"])
+            .params(spots::SPOT_PARAMS),
+        CommandSpec::new("gridheights", "Grid of Heights...", spots::run_grid)
+            .menu(&["Survey", "Terrain", "Grid of Heights..."])
+            .alias(&["xgrid"])
+            .params(spots::GRID_PARAMS),
+        CommandSpec::new("volumes", "Earthwork Volumes...", volume::run)
+            .menu(&["Survey", "Terrain", "Earthwork Volumes..."])
+            .alias(&["xvol", "cutfill"])
+            .params(volume::PARAMS),
+        CommandSpec::new("profile", "Profile...", profile::run_profile)
+            .menu(&["Survey", "Terrain", "Profile..."])
+            .alias(&["xprof"])
+            .params(profile::PROFILE_PARAMS),
+        CommandSpec::new("xsections", "Cross Sections...", profile::run_sections)
+            .menu(&["Survey", "Terrain", "Cross Sections..."])
+            .alias(&["xsec", "crosssections"])
+            .params(profile::SECTIONS_PARAMS),
     ]
 }
 
 /// Ids of the tools' commands that touch no files (CADCraft's file-access lists).
-pub const NO_FILES: &[&str] = &["contours", "surface.info"];
+pub const NO_FILES: &[&str] = &["contours", "surface.info", "spotheights", "gridheights", "volumes", "profile", "xsections"];
+
+#[cfg(test)]
+mod tests {
+    /// Each tool is on CADCraft's touches-no-files list (xpress/extension.toml adds them there).
+    #[test]
+    fn every_tool_is_listed_as_touching_no_files() {
+        for spec in super::specs() {
+            assert!(super::NO_FILES.contains(&spec.id), "{} is not in NO_FILES", spec.id);
+            assert!(crate::file_access::commands::NO_FILES.contains(&spec.id), "{} is not in file_access NO_FILES", spec.id);
+        }
+    }
+}

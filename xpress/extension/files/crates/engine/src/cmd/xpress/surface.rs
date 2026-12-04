@@ -46,12 +46,18 @@ pub struct Source {
     pub breaklines: Vec<Vec<[f64; 3]>>,
 }
 
-/// The objects a surface command reads: `handles`, else the selection, else every object of the space being
-/// edited; `layers` keeps those on the layers named.
+/// The objects a surface command reads: with `layers`, every object on those layers (the selection is not used, so
+/// two surfaces can be read in one command); else `handles`, else the selection, else every object of the space
+/// being edited.
 pub fn read_source(s: &Session, p: &Value) -> Result<Source> {
-    let picked = targets(s, p)?;
+    read_layers(s, p, "layers")
+}
+
+/// [`read_source`] with the layer list under `key` (`designLayers` for a second surface).
+pub fn read_layers(s: &Session, p: &Value, key: &str) -> Result<Source> {
     let layers: Option<Vec<String>> =
-        p.get("layers").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_ascii_lowercase).collect());
+        p.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_ascii_lowercase).collect());
+    let picked = if layers.is_some() { Vec::new() } else { targets(s, p)? };
     let d = s.doc()?;
     let space = s.space();
     let store = d.space(&space).ok_or_else(|| bad("surface", "no space to read"))?;
@@ -64,8 +70,8 @@ pub fn read_source(s: &Session, p: &Value) -> Result<Source> {
         {
             continue;
         }
-        // What the tools drew from a surface (contours, their labels) is never read back into one.
-        if super::out::made_as(&e.common.xdata, "contour") {
+        // What the tools drew from a surface (contours, labels, reports) is never read back into one.
+        if super::out::drawn_by_tools(&e.common.xdata) {
             continue;
         }
         // Layers that are off or frozen are not read, as nothing on them is seen.

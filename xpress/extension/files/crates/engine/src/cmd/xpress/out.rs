@@ -46,6 +46,75 @@ pub fn made_as(tags: &[RawTag], what: &str) -> bool {
         .is_some_and(|t| t.code == 1000 && t.value.starts_with(what))
 }
 
+/// What the tools' drawings are called in their xdata: none of it is ground to read a surface from. (Xpress
+/// Survey's own shots carry `pt:<id>`, and are.)
+pub const DRAWN: &[&str] = &["contour", "spot", "grid", "volume", "profile", "section"];
+
+/// Whether the tools drew the object (any of [`DRAWN`]).
+pub fn drawn_by_tools(tags: &[RawTag]) -> bool {
+    DRAWN.iter().any(|w| made_as(tags, w))
+}
+
+/// Erase the objects of the space being edited that the tools made as `what…`; how many went.
+pub fn erase_made(s: &mut Session, what: &str) -> Result<usize> {
+    let space = s.space();
+    let d = s.doc_mut()?;
+    let old: Vec<Handle> =
+        d.space(&space).map(|st| st.iter().filter(|e| made_as(&e.common.xdata, what)).map(|e| e.handle).collect()).unwrap_or_default();
+    let mut n = 0;
+    if let Some(store) = d.space_mut(&space) {
+        for h in old {
+            n += usize::from(store.remove(h).is_some());
+        }
+    }
+    Ok(n)
+}
+
+/// A text at `at` (its middle-centre, or left-middle when `left`), `rotation` radians, as the tools write them.
+pub fn text(at: (f64, f64), z: f64, height: f64, value: String, rotation: f64, left: bool) -> EntityKind {
+    let p = cadcraft_geom::Vec3::new(at.0, at.1, z);
+    EntityKind::Text(cadcraft_doc::Text {
+        insert: p,
+        align_pt: Some(p),
+        height,
+        value,
+        rotation,
+        width_factor: 1.0,
+        oblique: 0.0,
+        style: "Standard".into(),
+        halign: if left { cadcraft_doc::HAlign::Left } else { cadcraft_doc::HAlign::Center },
+        valign: cadcraft_doc::VAlign::Middle,
+    })
+}
+
+/// A 2D polyline through `pts` at elevation `z`.
+pub fn pline(pts: &[(f64, f64)], closed: bool, z: f64) -> EntityKind {
+    EntityKind::LwPolyline(cadcraft_doc::LwPolyline {
+        vertices: pts.iter().map(|&(x, y)| cadcraft_geom::PolyVertex::new(cadcraft_geom::Vec2::new(x, y))).collect(),
+        closed,
+        const_width: 0.0,
+        elevation: z,
+        plinegen: false,
+    })
+}
+
+/// A multiline text, top-left at `at`, lines joined as MTEXT paragraphs.
+pub fn mtext(at: (f64, f64), height: f64, lines: &[String]) -> EntityKind {
+    let escaped: Vec<String> = lines.iter().map(|l| l.replace('\\', "\\\\").replace('{', "\\{").replace('}', "\\}")).collect();
+    EntityKind::MText(cadcraft_doc::MText {
+        insert: cadcraft_geom::Vec3::new(at.0, at.1, 0.0),
+        height,
+        width: 0.0,
+        attach: 1,
+        rotation: 0.0,
+        style: "Standard".into(),
+        contents: escaped.join("\\P"),
+        line_spacing: 1.0,
+        line_spacing_exact: false,
+        columns: None,
+    })
+}
+
 /// Add `kind` to the space being edited, on `layer`, ByLayer, with `tags` as its xdata.
 pub fn add_on(s: &mut Session, layer: &str, kind: EntityKind, tags: Vec<RawTag>) -> Result<Handle> {
     let space = s.space();
