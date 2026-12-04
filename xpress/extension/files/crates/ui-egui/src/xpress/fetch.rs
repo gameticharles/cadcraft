@@ -64,24 +64,40 @@ fn finish(job: &Shared, ctx: &egui::Context) {
 #[cfg(not(target_arch = "wasm32"))]
 fn run(job: Shared, want: Vec<Want>, ctx: egui::Context) {
     std::thread::spawn(move || {
+        // A panic (a TLS set-up the build can't do) ends the job with a reason, not a panel waiting for ever.
+        let worked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fetch_all(&job, &want, &ctx)));
+        if let Err(p) = worked {
+            let why = p.downcast_ref::<&str>().map(ToString::to_string).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "the fetch failed".into());
+            let mut j = lock(&job);
+            j.failed = j.total - j.tiles.len();
+            j.why.get_or_insert(why);
+        }
+        finish(&job, &ctx);
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn fetch_all(job: &Shared, want: &[Want], ctx: &egui::Context) {
+    {
         let agent: ureq::Agent = ureq::Agent::config_builder()
+            // The system's certificates, as craft-update's own requests (only those are built in).
+            .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
             .timeout_global(Some(std::time::Duration::from_secs(30)))
             // Tile services ask that a program says what it is.
             .user_agent(concat!("CADStudio/", env!("CARGO_PKG_VERSION"), " (survey tools background map)"))
             .build()
             .into();
-        for w in &want {
+        for w in want {
             let got = agent
                 .get(&w.url)
                 .call()
                 .map_err(|e| e.to_string())
                 .and_then(|mut r| r.body_mut().with_config().limit(MAX_TILE_BYTES).read_to_vec().map_err(|e| e.to_string()));
-            if !record(&job, w, got, &ctx) {
+            if !record(job, w, got, ctx) {
                 break;
             }
         }
-        finish(&job, &ctx);
-    });
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

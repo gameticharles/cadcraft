@@ -9,9 +9,10 @@
     line commands as its line builder (src/survey/topo.ts). Those are a line number after the code (KR1, KR2),
     B/E/C, RECT (the fourth corner squared from three), JOG (right-angle steps), JPN (join to a shot) and
     PC … PT or 3PT arcs through the shots. Several codes on one shot are separated by `/`.
-  - A code goes to the key with the longest matching prefix. So TRK1 is a track, not a tree for `TR*`: Xpress
-    Survey sorts whole patterns by length, and its TRK shots go to the trees. Each code on a multi-coded shot
-    runs its own line commands.
+  - A code goes to the key whose pattern fits it best: an exact pattern first, then the longest matching
+    prefix. So TRK1 is a track, not a tree for `TR*`. Xpress Survey 0.77.1 matches the same way (before, it
+    sorted whole patterns by length and sent TRK shots to the trees). Each code on a multi-coded shot runs its
+    own line commands.
   - The shots are POINTs with their name and code as attributes. Lines on breakline layers are 3D polylines
     that CONTOURS and VOLUMES keep as edges. Inverts, roofs, eaves and cables stay out of surfaces. Symbols are
     references to the `XS-SYM-<symbol>` blocks Xpress Survey's drawings use, sized for the plan scale (1:500).
@@ -19,6 +20,32 @@
   - Codes that no key matches get a layer of their own: points, or a line when the code has a line command.
     Code library files (Carlson .fld, Trimble .fxl and the like) are not read yet. Custom keys can be given to
     the command.
+- Phase 5, parcels and maps (Survey ▸ Parcels and Survey ▸ Data, and the panel's Parcels and Maps tools):
+  - LOTSPLIT (LOTDIVIDE, XLOTS): a closed parcel cut into equal lots, or lots of given areas with the rest of
+    the parcel the last. The cuts run on one bearing (square to the longest side unless given) or swing from a
+    corner, and can start from either end. Lots are closed polylines on C-LOTS with NAME and AREA attributes,
+    labelled with their area (in m², hectares and acres when the units are given), and the cuts are on
+    C-LOTS-LINE. A rerun on the same parcel replaces its lots.
+  - SURVEYTABLE (XTABLE, POINTTABLE, LINETABLE): CADCraft TABLE objects on C-TABLE, so they stay editable.
+    Coordinates lists the stations of the chosen parcels and points, a beacon two parcels share once, named by a
+    point's NAME attribute or numbered P1, P2… with the numbers written on the plan. Bearings and distances lists
+    each side, with radius and arc length for arcs. Attributes gives one row an object and a column a field. A
+    rerun of the same kind replaces its table.
+  - THEMATIC (XTHEME): objects coloured by an attribute (AREA and LENGTH are worked out when missing). Text values
+    are categories; numbers are put in equal-interval or quantile classes on a light-to-dark ramp. Closed figures
+    are filled with half-transparent solid hatches, and a legend gives each class and its count. Each object's own
+    colour is kept in its xdata (`XPRESSTHEME`) and given back by a rerun or by `clear`.
+  - MAPBOOK (XMAPBOOK, SHEETS): the site cut into overlapping sheets at a plan scale on A0–A4 paper. Each sheet is
+    a layout (made by CADCraft's LAYOUT.NEW) whose viewport shows its window at the scale, named by row and column
+    (Sheet A1, A2…), with a title line. The sheets are indexed in model space on C-MAPBOOK. Sheets an area misses
+    are left out. A rerun deletes the book made before, and one Undo takes the whole book back.
+  - BACKGROUNDMAP (BASEMAP, XBASEMAP): OpenStreetMap, Esri imagery, OpenTopoMap or a tile address of the user's
+    own, warped into the drawing's coordinate system (so a UTM or Ghana grid drawing gets a true picture) as one
+    raster image on C-BACKGROUND, behind everything, with the source's credit under it. The engine never goes
+    online: called without `tiles` it lists the tiles needed, and the panel fetches them (ureq on the desktop,
+    the browser's fetch on the web) and calls again with their bytes. As with any raster image, the pixels stay
+    with the open drawing only; `refresh` lists the same tiles again after reopening.
+  - None of these tools' drawings (nor F2F's labels and symbols) are read as ground by CONTOURS or VOLUMES.
 
 ## v0.21.0-xs.3 (2026-12-04)
 

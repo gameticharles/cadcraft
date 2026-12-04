@@ -2157,6 +2157,12 @@ fn attribute_fields(app: &CadApp) -> Vec<String> {
     out
 }
 
+/// Let the control channel see a control (`ui.elements`), so scripts and tests can find it.
+fn seen<'a>(ui: &egui::Ui, r: &'a egui::Response, label: &str, role: &'static str) -> &'a egui::Response {
+    crate::control::record_widget(ui, r, label, role, None);
+    r
+}
+
 fn hex_colour(h: &str) -> Option<egui::Color32> {
     let h = h.strip_prefix('#')?;
     let n = u32::from_str_radix(h, 16).ok()?;
@@ -2366,12 +2372,22 @@ fn background_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Toke
         grid_row(ui, crate::tl!("Detail"), |ui| {
             ui.horizontal(|ui| {
                 for (i, d) in details.iter().enumerate() {
-                    ui.radio_value(&mut l.detail, i, *d);
+                    let r = ui.radio_value(&mut l.detail, i, *d);
+                    seen(ui, &r, d, "radio");
                 }
             });
         });
     });
-    let fetching = FETCHING.with(|f| f.borrow().as_ref().map(|(j, _)| (j.clone(), fetch::lock(j).done, fetch::lock(j).total)));
+    let fetching = FETCHING.with(|f| {
+        f.borrow().as_ref().map(|(j, _)| {
+            // One lock: the job's Mutex isn't re-entrant.
+            let (done, total) = {
+                let g = fetch::lock(j);
+                (g.done, g.total)
+            };
+            (j.clone(), done, total)
+        })
+    });
     ui.add_space(6.0);
     if let Some((job, done, total)) = fetching {
         ui.horizontal(|ui| {
@@ -2383,7 +2399,8 @@ fn background_tool(app: &mut CadApp, ui: &mut egui::Ui, st: &mut State, t: &Toke
     } else {
         ui.horizontal_wrapped(|ui| {
             let ready = has_doc(app) && has_crs && (l.source != 3 || !l.own_url.trim().is_empty());
-            if ui.add_enabled(ready, egui::Button::new(RichText::new(crate::tl!("Fetch the map")).strong())).clicked() {
+            let fetch_button = ui.add_enabled(ready, egui::Button::new(RichText::new(crate::tl!("Fetch the map")).strong()));
+            if seen(ui, &fetch_button, "Fetch the map", "button").clicked() {
                 let source = match l.source {
                     0 => json!("osm"),
                     1 => json!("imagery"),

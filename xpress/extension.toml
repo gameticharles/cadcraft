@@ -273,6 +273,51 @@ text = """
 	Attributes...	属性...
 	Select by Attribute...	按属性选择...
 	Label by Attribute...	按属性标注...
+	Lot Split	宗地分割
+	Thematic Map	专题图
+	Map Book	图册
+	Background Map	底图
+	Maps	地图
+	Parcel	宗地
+	Lots	地块
+	By area	按面积
+	Areas	面积
+	How many	数量
+	Cuts	分割线
+	On a bearing	按方位角
+	From a corner	从角点
+	Corner E, N	角点 E, N
+	From the other end	从另一端
+	Names	名称
+	Split the parcel	分割宗地
+	Coordinates	坐标
+	Bearings and distances	方位角与距离
+	Corners	角点
+	Name them on the plan	在图上标注
+	Make the table	生成表格
+	Method	方法
+	Automatic	自动
+	Categories	分类
+	Equal intervals	等间距
+	Quantiles	分位数
+	Classes	分级
+	Legend	图例
+	Colour the map	生成专题图
+	Take the map away	移除专题图
+	Paper	图纸
+	Overlap	重叠
+	Make the sheets	生成图幅
+	Map	地图
+	Address	地址
+	Credit	版权
+	Detail	精度
+	Coarse	粗
+	Fine	精细
+	Fetch the map	获取地图
+	Fetch again	重新获取
+	Take it away	移除
+	Stop	停止
+	Set it	设置
 	GIS files (SHP, GeoJSON, KML, KMZ, CSV)	GIS 文件 (SHP, GeoJSON, KML, KMZ, CSV)
 	Coordinate System	坐标系
 	Attributes	属性

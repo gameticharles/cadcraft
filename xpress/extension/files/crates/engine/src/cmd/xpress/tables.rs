@@ -242,7 +242,18 @@ pub fn run(s: &mut Session, p: &Value) -> Result<Value> {
     out::ensure_layer(s, &OutLayer::new(LAYER, 7))?;
     let at = match p.get("at").and_then(Value::as_array) {
         Some(a) => Vec2::new(a.first().and_then(Value::as_f64).unwrap_or(0.0), a.get(1).and_then(Value::as_f64).unwrap_or(0.0)),
-        None => Vec2::new(ext[2] + span * 0.08, ext[3]),
+        None => {
+            // Right of what it lists, and of the other kinds' tables already there.
+            let gap = span * 0.08;
+            let beside = s
+                .doc()?
+                .model
+                .iter()
+                .filter(|e| out::made_as(&e.common.xdata, "table:"))
+                .filter_map(|e| if let EntityKind::Table(t) = &e.kind { Some(t.insert.x + t.col_widths.iter().sum::<f64>()) } else { None })
+                .fold(ext[2], f64::max);
+            Vec2::new(beside + gap, ext[3])
+        }
     };
     let title = str_param(p, "title").map(str::to_string).unwrap_or(title);
     let mut style = table_style(s);
@@ -312,6 +323,12 @@ mod tests {
         let c = cells(&s, r["handle"].as_str().unwrap());
         assert!(c.iter().any(|row| row.first().is_some_and(|n| n == "SGA 123") && row.get(3).is_some_and(|z| z == "101.500")), "{c:?}");
         let l = run(&mut s, &json!({ "kind": "lines", "handles": hs })).unwrap();
+        let d = s.doc().unwrap();
+        let at = |h: &Value| match &d.entity(Handle::parse_hex(h.as_str().unwrap()).unwrap()).unwrap().kind {
+            EntityKind::Table(t) => (t.insert.x, t.insert.x + t.col_widths.iter().sum::<f64>()),
+            _ => unreachable!(),
+        };
+        assert!(at(&l["handle"]).0 > at(&r["handle"]).1, "the second table is beside the first, not on it");
         assert_eq!(l["rows"], 8);
         let c = cells(&s, l["handle"].as_str().unwrap());
         assert!(c.iter().any(|row| row.get(2).is_some_and(|b| b == "090°00'00\"") && row.get(3).is_some_and(|d| d == "30.000")), "{c:?}");

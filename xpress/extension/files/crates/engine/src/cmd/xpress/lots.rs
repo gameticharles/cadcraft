@@ -271,9 +271,9 @@ pub fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let area_text = |a_drawing: f64| match m_per_unit {
         Some(_) => {
             let m2 = shown(a_drawing);
-            format!("{m2:.2} m²  {:.4} ha  {:.3} ac", m2 / 10_000.0, m2 / ACRE)
+            vec![format!("{m2:.2} m²"), format!("{:.4} ha  {:.3} ac", m2 / 10_000.0, m2 / ACRE)]
         }
-        None => format!("{a_drawing:.3}"),
+        None => vec![format!("{a_drawing:.3}")],
     };
     let label = bool_or(p, "label", true);
     let mut lots = Vec::new();
@@ -286,8 +286,16 @@ pub fn run(s: &mut Session, p: &Value) -> Result<Value> {
         })?;
         if label {
             let c = label_point(piece);
-            add_on(s, LAYER, out::text((c.0, c.1 + th * 0.7), z, th, name.clone(), 0.0, false), tag("label"))?;
-            add_on(s, LAYER, out::text((c.0, c.1 - th * 0.7), z, th * 0.8, area_text(a), 0.0, false), tag("label"))?;
+            // Name, then the area a line a unit, stacked about the label point and no wider than the lot.
+            let mut lines = vec![(name.clone(), 1.0)];
+            lines.extend(area_text(a).into_iter().map(|t| (t, 0.8)));
+            let widest = lines.iter().map(|(t, k)| t.chars().count() as f64 * 0.8 * k).fold(0.0, f64::max);
+            let h = th.min(run_width(piece, c) * 0.9 / widest.max(1.0));
+            let step = h * 1.4;
+            let top = c.1 + step * (lines.len() as f64 - 1.0) / 2.0;
+            for (i, (t, k)) in lines.into_iter().enumerate() {
+                add_on(s, LAYER, out::text((c.0, top - step * i as f64), z, h * k, t, 0.0, false), tag("label"))?;
+            }
         }
         lots.push(json!({ "name": name, "area": shown(a), "handle": hl.hex() }));
     }
@@ -313,7 +321,7 @@ pub fn run(s: &mut Session, p: &Value) -> Result<Value> {
     s.echo(format!(
         "Lot split: {} lots of {} ({}); {}.",
         lots.len(),
-        area_text(total),
+        area_text(total).join("  "),
         lots.iter().map(|l| format!("{} {:.3}", l["name"].as_str().unwrap_or(""), l["area"].as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join(", "),
         match cut_bearing {
             Some(b) => format!("cuts on {}", angle::bearing(b, true, 0, "°")),
@@ -325,6 +333,19 @@ pub fn run(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Where a lot's label goes: its centroid, or (for a lot whose centroid falls outside it) the middle of its
 /// widest row.
+/// The width of the figure along the horizontal through `c`: the inside run that holds it.
+fn run_width(ring: &[P2], c: P2) -> f64 {
+    let n = ring.len();
+    let mut xs: Vec<f64> = (0..n)
+        .filter_map(|i| {
+            let (p, q) = (ring[i], ring[(i + 1) % n]);
+            ((p.1 <= c.1) != (q.1 <= c.1)).then(|| p.0 + (c.1 - p.1) / (q.1 - p.1) * (q.0 - p.0))
+        })
+        .collect();
+    xs.sort_by(f64::total_cmp);
+    xs.chunks(2).filter(|w| w.len() == 2 && w[0] <= c.0 && c.0 <= w[1]).map(|w| w[1] - w[0]).next().unwrap_or(f64::INFINITY)
+}
+
 fn label_point(ring: &[P2]) -> P2 {
     let a = ring_area(ring);
     let n = ring.len();
